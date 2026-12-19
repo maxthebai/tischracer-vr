@@ -45,6 +45,7 @@ var _llat := PackedFloat32Array()  # Lage der Ideallinie neben der Mittellinie
 
 # Box: i0..i1 Bereich, i Halteplatz, off seitlicher Versatz je Index
 var pit := {}
+var lanes: Array = []
 
 static func read(track_id: String) -> Dictionary:
 	return JSON.parse_string(FileAccess.get_file_as_string("res://tracks/%s.json" % track_id))
@@ -86,9 +87,6 @@ func setup(track_id: String, rev: bool, with_visuals := true) -> void:
 		line = _flip(line)
 	n = c.size()
 	_measure()
-	for e in [outer, inner]:
-		for i in e.size():
-			_add_seg(e[i], e[(i + 1) % e.size()], -1, 0)
 	if d.has("wl"):
 		wl = PackedFloat32Array(d.wl)
 		wr = PackedFloat32Array(d.wr)
@@ -96,10 +94,24 @@ func setup(track_id: String, rev: bool, with_visuals := true) -> void:
 			var tmp := _flipf(wl)
 			wl = _flipf(wr)
 			wr = tmp
-	if d.has("pit"):   # vorberechnet (tools/bake_pit.gd)
+	if d.has("pitlane"):   # vorberechnet (tools/bake_pit.gd): Beginn, Länge, Seite, Größe
+		var q: Array = d.pitlane
+		_set_lane((n - int(q[0]) - int(q[1]) + 1 + n) % n if rev else int(q[0]), int(q[1]), -q[2] if rev else q[2], q[3])
+	elif d.has("pit"):
 		_side_pit((n - int(d.pit[0])) % n if rev else int(d.pit[0]), -d.pit[1] if rev else d.pit[1])
 	else:
 		_find_pit()
+	for e in [outer, inner]:
+		var gap := _openings(e)
+		for i in e.size():
+			if not gap.has(i):
+				_add_seg(e[i], e[(i + 1) % e.size()], -1, 0)
+	if pit.get("lane", false):
+		var w := _lane_wall()
+		for i in w.size() - 1:
+			_add_seg(w[i], w[i + 1], -1, 0)
+		for k in island(pit).size():
+			_add_seg(island(pit)[k], island(pit)[(k + 1) % island(pit).size()], -1, 0)
 	_rooms()
 	if with_visuals:
 		_build()
@@ -158,8 +170,8 @@ func setup_custom(s: String, rev: bool, with_visuals := true, saved_line := [], 
 		else:
 			_optimise_line()
 		_measure()
-		_edges()
 		_find_pit()
+		_edges()
 		_rooms()
 	if with_visuals:
 		_build_custom(marked)
@@ -290,34 +302,47 @@ func _edges() -> void:
 		var k := 1 if rail_at(i) else 0
 		_add_seg(outer[i], outer[(i + 1) % n], i, k)
 		_add_seg(inner[i], inner[(i + 1) % n], i, k)
-	for isl in islands():
-		for k in isl[0].size():
-			_add_seg(isl[0][k], isl[0][(k + 1) % isl[0].size()], isl[1], 1)
+	for l in lanes:
+		var isl := island(l)
+		for k in isl.size():
+			_add_seg(isl[k], isl[(k + 1) % isl.size()], l.i, 1)
 
-## Trenninseln der Boxengassen: [[Punkte, mittlerer Index], ...]
-func islands() -> Array:
-	var out := []
-	var i := 0
-	while i < n:
-		if seq[part[i]] == "P":
-			var a := i
-			while i < n and part[i] == part[a]:
-				i += 1
-			var m := i - a
-			var sgn := -1.0 if reverse else 1.0
-			var f := PackedVector2Array()
-			var g := PackedVector2Array()
-			for j in range(int(m * .27), int(m * .73) + 1):
-				var t := float(j) / m
-				var w := .0125 * minf(1.0, minf(t - .255, .745 - t) / .03)
-				f.append(c[a + j] + side(a + j) * sgn * (.1375 - w))
-				g.append(c[a + j] + side(a + j) * sgn * (.1375 + w))
-			g.reverse()
-			f.append_array(g)
-			out.append([f, a + m / 2])
-		else:
-			i += 1
+## Trennstreifen zwischen Strecke und Boxengasse
+func island(l: Dictionary) -> PackedVector2Array:
+	var f := PackedVector2Array()
+	var g := PackedVector2Array()
+	for k in int(l.len):
+		if l.gi[k] > l.ed[k] + .020:
+			var i: int = (int(l.i0) + k) % n
+			f.append(c[i] + side(i) * float(l.sg) * (l.ed[k] + .003))
+			g.append(c[i] + side(i) * float(l.sg) * (l.gi[k] - .003))
+	g.reverse()
+	f.append_array(g)
+	return f
+
+## Originalstrecken: Wo ist die Bande für Ein- und Ausfahrt offen?
+func _openings(e: PackedVector2Array) -> Dictionary:
+	var out := {}
+	if not pit.get("lane", false):
+		return out
+	for i in e.size():
+		var m := (e[i] + e[(i + 1) % e.size()]) * .5
+		for k in int(pit.len):
+			var q: int = (int(pit.i0) + k) % n
+			if c[q].distance_squared_to(m) < .12 and pit.go[k] > pit.ed[k] + .006 and pit.gi[k] < pit.ed[k] + .022:
+				var d := m - c[q]
+				if absf(d.dot(tangent(q))) < .016 and absf(d.dot(side(q)) * float(pit.sg) - pit.ed[k]) < .03:
+					out[i] = true
+					break
 	return out
+
+func _lane_wall() -> PackedVector2Array:
+	var w := PackedVector2Array()
+	for k in int(pit.len):
+		if pit.go[k] > pit.ed[k] + .002:
+			var i: int = (int(pit.i0) + k) % n
+			w.append(c[i] + side(i) * float(pit.sg) * pit.go[k])
+	return w
 
 func _curvature() -> void:
 	var raw := PackedFloat32Array()
@@ -376,7 +401,9 @@ func on_asphalt(p: Vector2, i := -1) -> bool:
 		if i < 0:
 			i = nearest_all(p)
 		var lat := (p - c[i]).dot(side(i))
-		return lat > -wl[i] and lat < wr[i] and p.distance_to(c[i]) < .32
+		return lat > -wl[i] and lat < wr[i] and p.distance_to(c[i]) < maxf(wl[i], wr[i]) + .1
+	if i >= 0 and in_lane(p, i):
+		return true
 	return Geometry2D.is_point_in_polygon(p, outer) and not Geometry2D.is_point_in_polygon(p, inner)
 
 ## [Höhe, Gradient] der Fahrbahn unter p
@@ -442,22 +469,55 @@ func speed_profile(vmax: float, grip: float, brake: float, accel: float) -> Pack
 
 # ---------------------------------------------------------------- Boxengasse
 
+func _find_lanes() -> void:
+	lanes = []
+	var i := 0
+	var done := {}
+	while i < n:
+		var ch := seq[part[i]]
+		if Pit.is_pit(ch) and not done.has(part[i]):
+			done[part[i]] = true
+			var m := 0
+			while m < n and part[(i + m) % n] == part[i]:
+				m += 1
+			if i == 0:   # Teil liegt über der Nahtstelle
+				var b := 0
+				while b < n - m and part[(n - 1 - b) % n] == part[0]:
+					b += 1
+				if b > 0:
+					lanes.append(_lane_at((n - b) % n, m + b, ch))
+					i += m
+					continue
+			lanes.append(_lane_at(i, m, ch))
+			i += m
+		else:
+			i += 1
+
+func _lane_at(i: int, m: int, ch: String) -> Dictionary:
+	var sg := 1.0 if ch == ch.to_upper() else -1.0
+	if reverse:
+		sg = -sg
+	return Pit.lane(self, i, m, sg, ch.to_upper(), func(_q): return Pieces.HW)
+
+func _set_lane(i0: int, count: int, sg: float, size_id: String) -> void:
+	var e := PackedFloat32Array()
+	for k in count:
+		e.append(_width((i0 + k) % n, sg))
+	for pass_ in 3:
+		var f := e.duplicate()
+		for k in count:
+			f[k] = (e[maxi(0, k - 1)] + e[k] + e[mini(count - 1, k + 1)]) / 3.0
+		e = f
+	pit = Pit.lane(self, i0, count, sg, size_id, func(q): return e[posmod(q - i0, n)])
+	lanes = [pit]
+
 func _find_pit() -> void:
 	pit = {}
 	if custom:
-		for i in n:
-			if seq[part[i]] == "P":
-				var a := i
-				var m := 0
-				while m < n and part[(a + m) % n] == part[a]:
-					m += 1
-				var sgn := -1.0 if reverse else 1.0
-				var off := {}
-				for j in m:
-					var t := float(j) / m
-					off[(a + j) % n] = sgn * Pieces.PIT_LAT * smoothstep(0.03, .25, t) * smoothstep(.97, .75, t)
-				pit = {i = (a + m / 2) % n, i0 = a, len = m, lat = sgn * Pieces.PIT_LAT, hw = .062, off = off, lane = true, half = .17}
-				return
+		_find_lanes()
+		if not lanes.is_empty():
+			pit = lanes[0]
+			return
 	# sonst: Haltefläche am Rand des geradesten Stücks kurz nach (oder vor) dem Start
 	var L := int(.24 / ds)
 	var best := -INF
@@ -496,14 +556,17 @@ func _find_pit() -> void:
 				_side_pit(i, sg * (w - .042))
 
 func _side_pit(i: int, lat: float) -> void:
-	var off := {}
 	var R := int(.62 / ds)
+	var la := PackedFloat32Array()
+	var go := PackedFloat32Array()
 	for k in range(-R, R + 1):
-		off[(i + k + n) % n] = lat * smoothstep(1.0, .45, absf(k) / float(R))
-	pit = {i = i, i0 = (i - R + n) % n, len = R * 2 + 1, lat = lat, hw = .040, off = off, lane = false, half = .20}
+		la.append(absf(lat) * smoothstep(1.0, .45, absf(k) / float(R)))
+		go.append(_width((i + k + n) % n, signf(lat)))
+	var sp := .128 / ds
+	pit = {size = "", i = i, i0 = (i - R + n) % n, len = R * 2 + 1, sg = signf(lat), lat = la, gi = la, go = go, ed = go, slots = [R - sp, float(R), R + sp], bay = 0.0, through = false, lane = false, hw = .040, pitch = .128}
 
 func _width(i: int, sg: float) -> float:
-	if custom:
+	if wl.size() == n:
 		return wr[i] if sg > 0 else wl[i]
 	var s := side(i) * sg
 	var w := .06
@@ -513,60 +576,82 @@ func _width(i: int, sg: float) -> float:
 
 ## Steht p in der Box?
 func in_pit(p: Vector2, i: int, tol := 1.0) -> bool:
-	if pit.is_empty() or not pit.off.has(i):
+	if pit.is_empty():
 		return false
-	var j: int = pit.i
-	var t := tangent(j)
-	var d := p - c[j]
-	return absf(d.dot(t)) < pit.half * tol and absf(d.dot(Vector2(-t.y, t.x)) - pit.lat) < pit.hw * tol
+	var k := Pit.rel(pit, i, n)
+	if k >= int(pit.len):
+		return false
+	var a := (p - c[i]).dot(side(i)) * float(pit.sg)
+	if absf(a - pit.lat[k] - pit.bay) > pit.hw * tol:
+		return false
+	for s: float in pit.slots:
+		if absf(k - s) * ds < (.075 if pit.through else float(pit.pitch) * .55) * tol:
+			return true
+	return false
 
 ## Fährt p in der abgetrennten Gasse (Tempolimit)?
 func in_lane(p: Vector2, i: int) -> bool:
-	return not pit.is_empty() and pit.lane and pit.off.has(i) and absf((p - c[i]).dot(side(i))) > .155
+	if not pit.get("lane", false):
+		return false
+	var k := Pit.rel(pit, i, n)
+	if k >= int(pit.len):
+		return false
+	var a := (p - c[i]).dot(side(i)) * float(pit.sg)
+	return a > pit.ed[k] + .012 and a < pit.go[k]
+
+## So weit darf ein Auto von der Mittellinie entfernt sein, ohne als verirrt zu gelten.
+func reach(i: int) -> float:
+	var k := Pit.rel(pit, i, n) if not pit.is_empty() else n
+	return .30 if k >= n or k >= int(pit.len) else maxf(.30, pit.go[k] + .08)
+
+func pit_point(x: float, shift := 0.0) -> Vector2:
+	var a := clampi(floori(x), 0, int(pit.len) - 2)
+	var fr := x - a
+	var i: int = (int(pit.i0) + a) % n
+	var j := (i + 1) % n
+	var lat: float = (lerpf(pit.lat[a], pit.lat[a + 1], fr) + shift) * float(pit.sg)
+	return c[i].lerp(c[j], fr) + side(i).slerp(side(j), fr) * lat
 
 func _build_pit() -> void:
 	if pit.is_empty():
 		return
 	pit_node = Node3D.new()
 	add_child(pit_node)
+	for l in (lanes if not lanes.is_empty() else [pit]):
+		Pit.decorate(self, l, pit_node)
+
+## Fahrbahn der Gasse (beide Streckenarten)
+func _lane_surface(l: Dictionary, tint := Color.WHITE) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var j: int = pit.i
-	var t := tangent(j)
-	var s := Vector2(-t.y, t.x)
-	var o: Vector2 = c[j] + s * pit.lat
-	var y := (h[j] if custom else 0.0) + .0011
-	var quad := func(a: float, b: float, u: float, v: float, col: Color):
-		st.set_color(col)
-		for q in [[a, u], [b, u], [b, v], [a, u], [b, v], [a, v]]:
-			st.add_vertex(_v3(o + t * q[0] + s * q[1], y))
-	var hf: float = pit.half
-	var w: float = pit.hw - .004
-	quad.call(-hf, hf, -w, w, Color(.05, .22, .55, .55))
-	for k in 3:
-		var x := (k - 1) * hf * .64
-		var b := hf * .30
-		for e in [[x - b, x - b + .004, -w, w], [x + b - .004, x + b, -w, w], [x - b, x + b, -w, -w + .004], [x - b, x + b, w - .004, w]]:
-			quad.call(e[0], e[1], e[2], e[3], Color(1, .82, .1, .95))
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = _decal()
-	pit_node.add_child(mi)
-	for k in 3:
-		var l := Label3D.new()
-		l.text = "BOX %d" % (k + 1)
-		l.font = load("res://fonts/TitilliumWeb-BoldItalic.ttf")
-		l.font_size = 64
-		l.pixel_size = .00034
-		l.outline_size = 0
-		l.double_sided = true
-		l.render_priority = 2
-		l.position = _v3(o + t * (k - 1) * hf * .64, y + .0006)
-		var a := t.angle()
-		if cos(a) < 0:
-			a += PI
-		l.rotation = Vector3(-PI / 2, -a, 0)
-		pit_node.add_child(l)
+	var y := (h[l.i] if custom else 0.0) + (.0001 if custom else .0009)
+	st.set_color(tint)
+	st.set_normal(Vector3.UP)
+	for k in int(l.len) - 1:
+		if l.go[k] < l.ed[k] + .001 and l.go[k + 1] < l.ed[k + 1] + .001:
+			continue
+		var i: int = (int(l.i0) + k) % n
+		var j := (i + 1) % n
+		var a := side(i) * float(l.sg)
+		var b := side(j) * float(l.sg)
+		var lo := -.0002 if custom else -.012
+		var v := [c[i] + a * (l.gi[k] if l.gi[k] > l.ed[k] + .020 else l.ed[k] + lo), c[j] + b * (l.gi[k + 1] if l.gi[k + 1] > l.ed[k + 1] + .020 else l.ed[k + 1] + lo), c[j] + b * l.go[k + 1], c[i] + a * l.go[k]]
+		for q in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(v[q] / .5)
+			st.add_vertex(_v3(v[q], y))
+	var m := road_material()
+	m.albedo_color = Color(1.28, 1.28, 1.30)
+	_mesh(st, m)
+
+static func road_material() -> StandardMaterial3D:
+	var rm := StandardMaterial3D.new()
+	rm.albedo_texture = load("res://tracks/asphalt.png")
+	rm.vertex_color_use_as_albedo = true
+	rm.roughness = .85
+	rm.metallic_specular = .25
+	rm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return rm
 
 static func _decal() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -624,6 +709,17 @@ func _build_barriers() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_barrier(st, outer, 1.0)
 	_barrier(st, inner, -1.0)
+	if pit.get("lane", false):
+		var w := _lane_wall()
+		var nor := PackedVector2Array()
+		var y := PackedFloat32Array()
+		for i in w.size():
+			var t := (w[mini(i + 1, w.size() - 1)] - w[maxi(i - 1, 0)]).normalized()
+			nor.append(Vector2(-t.y, t.x) * float(pit.sg))
+			y.append(0.0)
+		_wall(st, w, nor, y, func(i): return i < w.size() - 1)
+		_island(st, island(pit), 0.0)
+		_lane_surface(pit)
 	barriers_node = _mesh(st, _barrier_material())
 
 func _barrier(st: SurfaceTool, e: PackedVector2Array, dir: float) -> void:
@@ -638,7 +734,8 @@ func _barrier(st: SurfaceTool, e: PackedVector2Array, dir: float) -> void:
 		var t := (e[(i + 1) % cnt] - e[(i - 1 + cnt) % cnt]).normalized()
 		nor.append(Vector2(t.y, -t.x) * out)
 		y.append(0.0)
-	_wall(st, e, nor, y, func(_i): return true)
+	var gap := _openings(e)
+	_wall(st, e, nor, y, func(i): return not gap.has(i))
 
 func _wall(st: SurfaceTool, e: PackedVector2Array, nor: PackedVector2Array, y: PackedFloat32Array, want: Callable) -> void:
 	var cnt := e.size()
@@ -682,7 +779,17 @@ func _hy(i: int, lat: float) -> float:
 	var tb := tan(bank[i])
 	return h[i] + absf(tb) * Pieces.HW - clampf(lat, -Pieces.HW, Pieces.HW) * tb
 
+func _open(i: int, sd: float) -> bool:
+	for l in lanes:
+		if l.sg == sd:
+			var k := Pit.rel(l, i, n)
+			if k < int(l.len) and l.go[k] > l.ed[k] + .006 and l.gi[k] < l.ed[k] + .022:
+				return true
+	return false
+
 func _build_custom(marked: Dictionary) -> void:
+	if lanes.is_empty():
+		_find_lanes()
 	var road := SurfaceTool.new()
 	road.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var solid := SurfaceTool.new()
@@ -705,12 +812,16 @@ func _build_custom(marked: Dictionary) -> void:
 		var bad: bool = marked.has(part[i])
 		var tint := Color(1, .38, .34) if bad and marked[part[i]] == "bad" else (Color(.62, .95, 1.0) if bad else Color.WHITE)
 		# Querschnitt: links -> rechts
-		var xs_i := [-wl[i], -wl[i] + .019, 0.0, wr[i] - .019, wr[i]]
-		var xs_j := [-wl[hj], -wl[hj] + .019, 0.0, wr[hj] - .019, wr[hj]]
+		var li := minf(wl[i], Pieces.HW)
+		var lj := minf(wl[hj], Pieces.HW)
+		var ri := minf(wr[i], Pieces.HW)
+		var rj := minf(wr[hj], Pieces.HW)
+		var xs_i := [-li, -li + .019, 0.0, ri - .019, ri]
+		var xs_j := [-lj, -lj + .019, 0.0, rj - .019, rj]
 		for k in 4:
 			var v := [c[i] + si * xs_i[k], cj + sj * xs_j[k], cj + sj * xs_j[k + 1], c[i] + si * xs_i[k + 1]]
 			var ys := [_hy(i, xs_i[k]), _hy(hj, xs_j[k]), _hy(hj, xs_j[k + 1]), _hy(i, xs_i[k + 1])]
-			if k == 0 or k == 3:
+			if (k == 0 and not _open(i, -1.0)) or (k == 3 and not _open(i, 1.0)):
 				var turn := ch in ["L", "R", "l", "r", "H", "h", "K", "k"]
 				var col := (Color(.80, .05, .05) if turn else Color(.06, .20, .62)) if (i / 2) % 2 else Color(.93, .94, .94)
 				solid.set_color(col * tint)
@@ -745,7 +856,7 @@ func _build_custom(marked: Dictionary) -> void:
 			for q in [0, 1, 2, 0, 2, 3]:
 				solid.add_vertex(u[q])
 		if i == 0 or part[i] != part[i - 1]:
-			_strip(deco, i, -.0012, .0012, -wl[i] + .002, wr[i] - .002, Color(0, 0, 0, .55))
+			_strip(deco, i, -.0012, .0012, -minf(wl[i], Pieces.HW) + .002, minf(wr[i], Pieces.HW) - .002, Color(0, 0, 0, .55))
 			if h[i] > .03:
 				for sd: float in [-1.0, 1.0]:
 					_pillar(solid, i, c[i] + si * sd * (HWP), h[i] - th)
@@ -777,14 +888,10 @@ func _build_custom(marked: Dictionary) -> void:
 				for q in [0, 1, 2, 0, 2, 3]:
 					deco.set_color(Color(.01, .01, .012, v[q][3]))
 					deco.add_vertex(_v3(v[q][0], _hy(v[q][1], v[q][2]) + .0005))
-	var rm := StandardMaterial3D.new()
-	rm.albedo_texture = load("res://tracks/asphalt.png")
-	rm.vertex_color_use_as_albedo = true
-	rm.roughness = .85
-	rm.metallic_specular = .25
-	rm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	rm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_mesh(road, rm)
+	_mesh(road, road_material())
+	for l in lanes:
+		var pk: int = part[l.i]
+		_lane_surface(l, (Color(1, .38, .34) if marked[pk] == "bad" else Color(.62, .95, 1.0)) if marked.has(pk) else Color.WHITE)
 	_mesh(solid, _barrier_material())
 	_mesh(deco, _decal())
 	var st := SurfaceTool.new()
@@ -801,9 +908,12 @@ func _build_custom(marked: Dictionary) -> void:
 			var ed := outer if sd < 0 else inner
 			_wall(st, ed, nor, y, func(i): return not rail_at(i))
 			_wall(rails, ed, nor, y, func(i): return rail_at(i))
-		for isl in islands():
-			_island(rails, isl[0], h[isl[1]])
 		_build_line()
+	for l in lanes:
+		_island(rails, island(l), h[l.i])
+	if not lanes.is_empty() or closed and marked.is_empty():
+		if pit.is_empty() and not lanes.is_empty():
+			pit = lanes[0]
 		_build_pit()
 	barriers_node = _mesh(st, _barrier_material())
 	rails_node = _mesh(rails, _barrier_material())
@@ -837,18 +947,20 @@ func _pillar(st: SurfaceTool, i: int, p: Vector2, top: float) -> void:
 
 func _island(st: SurfaceTool, f: PackedVector2Array, y: float) -> void:
 	var m := f.size()
-	for k in m:
+	if m < 6:
+		return
+	for k in m:      # kleine Mauer rundum
 		var a := f[k]
 		var b := f[(k + 1) % m]
-		st.set_color(Color(.9, .9, .9) if (k / 2) % 2 else Color(.85, .55, .02))
+		st.set_color(Color(.92, .92, .92) if (k / 2) % 2 else Color(.85, .55, .02))
 		st.set_normal(Vector3.UP)
-		for q in [_v3(a, y), _v3(b, y), _v3(b, y + .010), _v3(a, y), _v3(b, y + .010), _v3(a, y + .010)]:
+		for q in [_v3(a, y), _v3(b, y), _v3(b, y + .008), _v3(a, y), _v3(b, y + .008), _v3(a, y + .008)]:
 			st.add_vertex(q)
 	for k in m / 2 - 1:
-		st.set_color(Color(.10, .42, .22))
+		st.set_color(Color(.13, .44, .20) if (k / 5) % 2 else Color(.16, .50, .24))
 		st.set_normal(Vector3.UP)
 		for q in [f[k], f[k + 1], f[m - 2 - k], f[k], f[m - 2 - k], f[m - 1 - k]]:
-			st.add_vertex(_v3(q, y + .010))
+			st.add_vertex(_v3(q, y + .0045))
 
 static func _v3(p: Vector2, y: float) -> Vector3:
 	return Vector3(p.x, y, p.y)

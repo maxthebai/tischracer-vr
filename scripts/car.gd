@@ -293,7 +293,7 @@ static func collide(a: Car, b: Car) -> void:
 func track_progress(dt: float) -> bool:
 	var prev := idx
 	idx = track.nearest(pos, idx, 14)
-	if track.c[idx].distance_to(pos) > .30 and speed() < 5:
+	if track.c[idx].distance_to(pos) > track.reach(idx) and speed() < 5:
 		idx = track.nearest_all(pos)
 	lap_time += dt
 	total_time += dt
@@ -353,6 +353,7 @@ func ai_setup(k: int, fight := 1) -> void:
 	t_corner = t[2]
 	t_top = t[3]
 	t_err = t[4] * [.6, 1.0, 1.2][fight]
+	box_home = k
 	seed_t = k * 7.3 + randf() * 5.0
 
 ## Einmal je Bild für alle: Lage zur Ideallinie und Windschatten.
@@ -532,8 +533,32 @@ var r_wait := 0.0
 var r_cars: Array = []
 
 func _slot_rs(k: int) -> float:
+	return track.pit.slots[maxi(k, 0)]
+
+## Sucht einen freien Platz (-1: keiner erreichbar).
+func _choose_slot(cars: Array) -> int:
 	var pit := track.pit
-	return posmod(int(pit.i) - int(pit.i0), track.n) + (float(k) - 1.0) * float(pit.half) * .62 / track.ds
+	var cnt: int = pit.slots.size()
+	var used := {}
+	for o: Car in cars:
+		if o == self:
+			continue
+		if o.pit_mode > 0:
+			used[o.box_slot] = true
+		elif o.speed() < .25:
+			for k in cnt:
+				if o.pos.distance_to(track.pit_point(pit.slots[k], pit.bay)) < .10:
+					used[k] = true
+	if pit.through:          # eigene Box, sonst die nächste freie
+		for k in cnt:
+			var q := (box_home + k) % cnt
+			if not used.has(q):
+				return q
+		return -1
+	var free := cnt - 1      # hintereinander: von vorn belegen
+	for k in used:
+		free = mini(free, k - 1)
+	return free
 
 ## Entscheidet über Stopps und liefert das erlaubte Tempo bis zur Einfahrt.
 func _pit_plan(cars: Array) -> float:
@@ -543,20 +568,25 @@ func _pit_plan(cars: Array) -> float:
 	var pit := track.pit
 	var entry := posmod(int(pit.i0) - idx, n)
 	if pit_mode == 0:
+		if pit.lane and n - entry < int(pit.len) and track.in_lane(pos, idx) and pit.gi[n - entry] > pit.ed[n - entry] - .02 and n - entry < int(pit.len) / 2:
+			# in die Einfahrt geschoben worden: durch die Gasse rollen statt quer zurück
+			rail = true
+			through = true
+			pit_mode = 2
+			box_slot = -1
+			rs = n - entry
+			r_rs0 = rs
+			r_lat0 = (pos - track.c[idx]).dot(track.side(idx))
+			rv = minf(speed(), .6)
+			r_wait = 9.0
+			m_wait = 0.0
+			r_block = 0.0
+			return 99.0
 		if finished or cp == 0 or laps_left() >= minf(1.2 + (plan * .6 if stops == 0 else 0.0), laps_goal - lap):
 			return 99.0
 		if entry > int(1.3 / track.ds) or entry < int(.30 / track.ds):
 			return 99.0
-		# von vorn nach hinten belegen; kommt man an keinen Platz, eine Runde später
-		var slot := 2
-		for o: Car in cars:
-			if o == self:
-				continue
-			if o.pit_mode > 0:
-				slot = mini(slot, o.box_slot - 1)
-			elif track.in_pit(o.pos, o.idx, 1.25) and o.speed() < .25:
-				var along := (o.pos - track.c[pit.i]).dot(track.tangent(pit.i))
-				slot = mini(slot, floori(along / (float(pit.half) * .62) + 1.0 - .55))
+		var slot := _choose_slot(cars)
 		if slot < 0:
 			return 99.0
 		box_slot = slot
@@ -570,6 +600,9 @@ func _pit_plan(cars: Array) -> float:
 		r_lat0 = (pos - track.c[idx]).dot(track.side(idx))
 		rv = speed()
 		r_wait = 0.0
+		m_wait = 0.0
+		through = false
+		r_block = 0.0
 		return 99.0
 	if entry > int(1.6 / track.ds):
 		pit_mode = 0
@@ -577,18 +610,16 @@ func _pit_plan(cars: Array) -> float:
 	return sqrt(.80 * .80 + 2.0 * p[2] * .35 * entry * track.ds)
 
 func _rail_point(x: float) -> Vector2:
-	var n := track.n
 	var pit := track.pit
-	var a := floori(x)
-	var fr := x - a
-	var i := (int(pit.i0) + a) % n
-	var j := (i + 1) % n
-	var lat: float = lerpf(pit.off.get(i, 0.0), pit.off.get(j, 0.0), fr)
-	lat = lerpf(r_lat0, lat, smoothstep(0.0, 1.0, (x - r_rs0) * track.ds / .30))
+	x = clampf(x, 0.0, int(pit.len) - 1.001)
+	var i: int = (int(pit.i0) + floori(x)) % track.n
+	var d: float = (x - _slot_rs(box_slot)) * track.ds
+	var bump: float = 0.0 if through else pit.bay * (smoothstep(-.27, -.03, d) if d < 0.0 else smoothstep(.29, .05, d))
+	var here: float = (pit.lat[floori(x)] + bump) * pit.sg
+	var want := lerpf(r_lat0, here, smoothstep(0.0, 1.0, (x - r_rs0) * track.ds / .30))
 	if pit_mode == 2:
-		var from := _slot_rs(box_slot) + .20 / track.ds
-		lat = lerpf(lat, track.line_lat(i) + bias, smoothstep(from, float(pit.len) - 1.0, x))
-	return track.c[i].lerp(track.c[j], fr) + track.side(i).slerp(track.side(j), fr) * lat
+		want = lerpf(want, track.line_lat(i), smoothstep(_slot_rs(box_slot) + .30 / track.ds, float(pit.len) - 1.0, x) if not pit.lane else smoothstep(float(pit.len) - 1.0 - .20 / track.ds, float(pit.len) - 1.0, x))
+	return track.pit_point(x, want * float(pit.sg) - lerpf(pit.lat[floori(x)], pit.lat[floori(x) + 1], x - floori(x)))
 
 func _rail_step(dt: float) -> void:
 	var f := Vector2.from_angle(heading)
@@ -610,15 +641,30 @@ func _rail_step(dt: float) -> void:
 				pit_mode = 2
 				in_box = false
 				r_wait = 0.0
-	elif r_wait < 1.4:       # beim Losfahren kurz auf den Verkehr achten
+	elif r_wait < 2.2:       # beim Losfahren kurz auf den Verkehr achten
 		r_wait += dt
 		for o: Car in r_cars:
-			if o != self and not o.rail and o.speed() > .3:
+			if o != self and absf(rs - stop) < 3.0:
 				var g := gap_to(o)
-				if g < -.02 and g > -.55 and absf(rs - stop) < 3.0:
+				if not track.pit.lane and not o.rail and o.speed() > .3 and g < -.02 and g > -.55:
 					goal = 0.0
+				elif track.pit.through and o.speed() > .1 and g < .06 and g > -.32 and track.in_lane(o.pos, o.idx):
+					goal = 0.0
+	if pit_mode == 2 and track.pit.lane and m_wait < 2.5:   # an der Ampel Vorfahrt gewähren
+		var d: float = (track.pit.merge - rs) * track.ds
+		if d > 0.0 and d < .30:
+			for o: Car in r_cars:
+				if o != self and not o.rail and not track.in_lane(o.pos, o.idx):
+					var g := gap_to(o)
+					if g > -.28 - o.speed() * .55 and g < .10:
+						goal = minf(goal, sqrt(2.0 * maxf(0.0, d - .05)))
+						if rv < .1:
+							m_wait += dt
+						break
 	for o: Car in r_cars:    # steht jemand in der Spur, dahinter warten
-		if o != self and (o.pos - pos).dot(f) > 0.0 and o.pos.distance_to(pos) < .125 and absf((o.pos - pos).dot(Vector2(-f.y, f.x))) < .042:
+		if track.pit.through and o.rail and (o.in_box or o.box_slot != box_slot and o.rv < .02):
+			continue
+		if o != self and r_block < 5.0 and (o.pos - pos).dot(f) > 0.0 and o.pos.distance_to(pos) < .125 and absf((o.pos - pos).dot(Vector2(-f.y, f.x))) < .042:
 			goal = minf(goal, 0.0 if o.pos.distance_to(pos) < .112 else o.speed())
 			r_block += dt
 	rv = move_toward(rv, goal, dt * (2.4 if goal < rv else p[1]))
@@ -636,7 +682,7 @@ func _rail_step(dt: float) -> void:
 	yaw = 0.0
 	slip = 0.0
 	grad = track.ground(pos, idx)[1]
-	if pit_mode == 2 and rs >= float(track.pit.len) - 3.0 or r_block > 6.0:
+	if pit_mode == 2 and rs >= float(track.pit.len) - 3.0:
 		rail = false
 		pit_mode = 0
 		in_box = false
@@ -650,17 +696,20 @@ func _rail_step(dt: float) -> void:
 		idle = 0.0
 
 var r_block := 0.0
+var box_home := 0
+var through := false     # nur Durchfahrt, kein Halt
+var m_wait := 0.0
 
 var _li := -1
 func _line_index() -> int:
 	var n := track.n
-	if _li < 0 or track.line[_li].distance_to(pos) > .35:
+	if _li < 0 or track.line[_li].distance_to(pos) > track.reach(idx) + .10:
 		_li = 0
 		var bd := INF
 		for i in n:
 			var d := track.line[i].distance_squared_to(pos)
 			# nur Linienpunkte nahe am aktuellen Streckenabschnitt
-			if d < bd and track.c[idx].distance_to(track.line[i]) < .5:
+			if d < bd and track.c[idx].distance_to(track.line[i]) < .3:
 				bd = d
 				_li = i
 	else:

@@ -41,7 +41,19 @@ Fünf Bots mit eigenem Charakter: Kurvenkönig (stark in Kurven), Boxenfuchs (ma
 
 ## Boxenstopp
 
-Mit **Sprit & Reifen** (Aus, Normal, Schnell) leeren sich Tank und Reifen. In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen haben mehr Grip und halten kürzer, harte umgekehrt.
+![Große Boxengasse auf Cerbelona](docs/boxengasse.jpg)
+
+Im Baukasten gibt es drei Boxengassen, jeweils rechts oder links der Strecke:
+
+| Größe | Länge | Boxen | Aufbau |
+|---|---|---|---|
+| Klein | 2 Geraden | 2 | Halt direkt in der Gasse |
+| Mittel | 3 Geraden | 3 | Gasse mit eigenen Boxen daneben |
+| Groß | 5 Geraden | 5 | lange Einfahrt, breiter Grünstreifen, eigene Boxen |
+
+Originalstrecken: Cerbelona und Eifelcombo haben die große Gasse, Carlo und Twin die mittlere, Heckenhoim und Strandvoort die kleine. Auf Downunder und Hymat ist kein Platz, dort liegen Haltefelder am Streckenrand.
+
+Mit **Sprit & Reifen** (Aus, Normal, Schnell) leeren sich Tank und Reifen. Durch die Einfahrt in die Boxengasse fahren (Tempolimit), in einer freien blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen haben mehr Grip und halten kürzer, harte umgekehrt.
 
 ## Steuerung
 

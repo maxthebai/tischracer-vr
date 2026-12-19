@@ -88,6 +88,10 @@ var btpl := -1
 
 func _ready() -> void:
 	Store.load_all()
+	if int(Store.cfg("levels", 4)) < 5:   # seit 1.3 eine Stufe mehr
+		if int(Store.cfg("level", 1)) >= 2:
+			Store.put("level", int(Store.cfg("level", 1)) + 1)
+		Store.put("levels", 5)
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		demo[kv[0]] = kv[1] if kv.size() > 1 else "1"
@@ -367,7 +371,7 @@ func _start() -> void:
 	var lvl := int(Store.cfg("level", 1))
 	for i in n_ai:
 		var c := _make_car(cls, UI.COLORS[(ci + 1 + i) % UI.COLORS.size()], NAMES[i])
-		c.skill = [.66, .79, .90, .985][lvl] - i * .006 + randf_range(-.008, .008)
+		c.skill = [.66, .79, .845, .90, .985][lvl] - i * .006 + randf_range(-.008, .008)
 		c.ai_setup(i, int(Store.cfg("fight", 1)))
 		c.place(i)
 	player = _make_car(cls, UI.COLORS[ci], "Du")
@@ -1427,7 +1431,7 @@ func _levels_ok(s: String) -> bool:
 	var l := 0
 	for ch in s:
 		l += 1 if ch == "U" else (-1 if ch == "D" else 0)
-		if l < 0 or l > 1 or l == 1 and ch == "P":
+		if l < 0 or l > 1 or l == 1 and Pit.is_pit(ch):
 			return false
 	return true
 
@@ -1447,8 +1451,14 @@ func _build_add(id: String) -> void:
 		_build_refresh()
 		return
 	var s := bseq.substr(0, bsel + 1) + ins + bseq.substr(bsel + 1)
+	if Pit.is_pit(id):
+		for ch in bseq:
+			if Pit.is_pit(ch):
+				ui.info = "Es gibt schon eine Boxengasse. Entferne sie zuerst, dann passt eine andere Größe."
+				_build_refresh()
+				return
 	if not _levels_ok(s):
-		ui.info = {"U": "Höher geht es nicht, du bist schon oben.", "D": "Für eine Abfahrt musst du zuerst hochfahren.", "X": "Hier bist du schon auf der Brücke.", "P": "Die Boxengasse geht nur am Boden."}.get(id, "Das passt hier nicht.")
+		ui.info = {"U": "Höher geht es nicht, du bist schon oben.", "D": "Für eine Abfahrt musst du zuerst hochfahren.", "X": "Hier bist du schon auf der Brücke.", "P": "Die Boxengasse geht nur am Boden.", "Q": "Die Boxengasse geht nur am Boden.", "W": "Die Boxengasse geht nur am Boden."}.get(id, "Das passt hier nicht.")
 		_build_refresh()
 		return
 	ui.info = ""
@@ -1484,6 +1494,9 @@ func _build_cmd(c: String) -> void:
 		"end":
 			bsel = bseq.length() - 1
 			_build_refresh()
+		"flip":
+			var ch := bseq[bsel]
+			_build_set(bseq.substr(0, bsel) + (ch.to_lower() if ch == ch.to_upper() else ch.to_upper()) + bseq.substr(bsel + 1), bsel)
 		"new":
 			_build_set("S", 0)
 		"tpl":

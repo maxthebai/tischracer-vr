@@ -24,7 +24,7 @@ func _init():
 	for rev in ([false, true] if full else [false]):
 		for id in ids:
 			var t := Track.new(); var us := Time.get_ticks_msec(); t.setup(id, rev, false)
-			var out := "%-22s %s %.1fm laden %dms box %s" % [id, "RW" if rev else "FW", t.length, Time.get_ticks_msec()-us, "%.2f@%d" % [t.pit.lat, t.pit.i] if not t.pit.is_empty() else "–"]
+			var out := "%-22s %s %.1fm laden %dms box %s" % [id, "RW" if rev else "FW", t.length, Time.get_ticks_msec()-us, "%s@%d" % [t.pit.size if t.pit.size else "Streifen", t.pit.i] if not t.pit.is_empty() else "–"]
 			for cl in (Car.CLASSES if full else ["GT3", "Formel 1", "Rallye"]): out += lap_test(t, cl)
 			print(out); t.free()
 	for rev in [false, true]:

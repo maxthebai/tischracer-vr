@@ -6,8 +6,6 @@ const HW := 0.125
 const G := 0.4330127
 const DS := 0.0217
 const LIFT := 0.085          # Brückenhöhe
-const PIT_LAT := 0.215       # Mitte der Boxengasse rechts der Mittellinie
-const PIT_HW := 0.065
 
 # len bzw. r+deg (rechts positiv)
 const DEF := {
@@ -17,7 +15,8 @@ const DEF := {
 	"H": {n = "Haarnadel links", r = .1875, deg = -120.0}, "h": {n = "Haarnadel rechts", r = .1875, deg = 120.0},
 	"K": {n = "Steilkurve links", r = .375, deg = -60.0}, "k": {n = "Steilkurve rechts", r = .375, deg = 60.0},
 	"N": {n = "Engstelle", len = G}, "B": {n = "Bodenwelle", len = G},
-	"U": {n = "Auffahrt", len = G}, "D": {n = "Abfahrt", len = G}, "P": {n = "Boxengasse", len = G * 2},
+	"U": {n = "Auffahrt", len = G}, "D": {n = "Abfahrt", len = G}, "P": {n = "Box klein", len = G * 2}, "Q": {n = "Box mittel", len = G * 3}, "W": {n = "Box groß", len = G * 5},
+	"p": {n = "Box klein", len = G * 2}, "q": {n = "Box mittel", len = G * 3}, "w": {n = "Box groß", len = G * 5},   # links der Strecke
 }
 const TEMPLATES := {
 	"Oval": "SPLLLGGGGLLLG",
@@ -77,8 +76,11 @@ static func build(seq: String) -> Dictionary:
 			var w := HW
 			if id == "N":
 				w = HW - .045 * smoothstep(0, .3, t) * smoothstep(1, .7, t)
-			l.append(w)
-			r.append(w + (PIT_LAT + PIT_HW - HW) * smoothstep(0, .27, t) * smoothstep(1, .73, t) if id == "P" else w)
+			var out := w
+			if Pit.is_pit(id):
+				out = Pit.profile(id.to_upper(), t * path_len(id), path_len(id), HW).z
+			l.append(out if id in ["p", "q", "w"] else w)
+			r.append(out if id in ["P", "Q", "W"] else w)
 		var e := advance(p, a, id)
 		p = e[0]
 		a = e[1]
@@ -102,28 +104,43 @@ static func build(seq: String) -> Dictionary:
 
 ## Teile, die sich auf gleicher Höhe überschneiden.
 static func overlaps(b: Dictionary) -> Dictionary:
+	# Fahrbahn als Kreise; breite Boxenteile bekommen seitlich weitere, kleinere Kreise
 	var bad := {}
 	var c: PackedVector2Array = b.c
 	var n := c.size()
+	var at := []          # [Punkt, Radius, Index, gehört zur Boxengasse]
 	var cells := {}
 	for i in range(0, n, 3):
-		var key := Vector2i(floori(c[i].x / .3), floori(c[i].y / .3))
+		var t: Vector2 = (c[mini(i + 1, n - 1)] - c[maxi(i - 1, 0)]).normalized()
+		var s := Vector2(-t.y, t.x)
+		at.append([c[i], (minf(b.l[i], HW) + minf(b.r[i], HW)) * .5, i, false])
+		for e: Array in [[b.l[i], -1.0], [b.r[i], 1.0]]:
+			var x: float = e[0] - .04
+			while x > HW:
+				at.append([c[i] + s * x * e[1], .04, i, true])
+				x -= .07
+	for q in at.size():
+		var key := Vector2i(floori(at[q][0].x / .26), floori(at[q][0].y / .26))
 		if not cells.has(key):
 			cells[key] = []
-		cells[key].append(i)
-	for i in range(0, n, 3):
-		var k0 := Vector2i(floori(c[i].x / .3), floori(c[i].y / .3))
+		cells[key].append(q)
+	for q in at.size():
+		var A: Array = at[q]
+		var k0 := Vector2i(floori(A[0].x / .26), floori(A[0].y / .26))
 		for dx in range(-1, 2):
 			for dy in range(-1, 2):
-				for j: int in cells.get(k0 + Vector2i(dx, dy), []):
-					if j <= i:
+				for r: int in cells.get(k0 + Vector2i(dx, dy), []):
+					if r <= q:
 						continue
-					var gap := j - i
+					var B: Array = at[r]
+					var i: int = A[2]
+					var j: int = B[2]
+					var gap := absi(j - i)
 					if b.closed:
 						gap = mini(gap, n - gap)
-					if gap * DS < .42 or absf(b.h[i] - b.h[j]) > .052:
+					if gap * DS < .42 or absf(b.h[i] - b.h[j]) > .052 or A[3] and B[3] and b.part[i] == b.part[j]:
 						continue
-					if c[i].distance_to(c[j]) < (b.l[i] + b.r[i] + b.l[j] + b.r[j]) * .5 - .012:
+					if A[0].distance_to(B[0]) < A[1] + B[1] - .012:
 						bad[b.part[i]] = true
 						bad[b.part[j]] = true
 	return bad

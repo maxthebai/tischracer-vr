@@ -12,7 +12,7 @@ const RED := Color(0.86, 0.07, 0.06)
 const TXT := Color(0.94, 0.95, 0.95)
 const DIM := Color(0.60, 0.64, 0.66)
 const COLORS := [["Rot", Color(.80, .05, .05), Color(.95, .95, .95)], ["Gelb", Color(.98, .76, .03), Color(.06, .06, .07)], ["Blau", Color(.06, .25, .75), Color(.95, .95, .95)], ["Grün", Color(.35, .80, .05), Color(.06, .06, .07)], ["Schwarz", Color(.07, .07, .08), Color(.85, .06, .05)], ["Weiß", Color(.93, .93, .93), Color(.05, .35, .75)], ["Orange", Color(.98, .40, .03), Color(.05, .10, .25)], ["Türkis", Color(.02, .66, .66), Color(.95, .95, .95)]]
-const AI := ["Anfänger", "Normal", "Profi", "Legende"]
+const AI := ["Anfänger", "Normal", "Mittelschwer", "Profi", "Legende"]
 const LAPS := [3, 5, 10, 20]
 const STEER := ["Linker Stick", "Lenkrad (beide Hände)", "Rechte Hand neigen"]
 const WEAR := ["Aus", "Normal", "Schnell"]
@@ -292,7 +292,7 @@ func _place() -> void:
 	_add(l, 34, 640, 1290, 100)
 	_add(button("FERTIG", "placed", true, 36), 34, 780, 318, 78)
 
-const PARTS := ["G", "L", "R", "l", "r", "X", "U", "D", "P", "N", "g", "H", "h", "K", "k", "B"]
+const PARTS := ["G", "L", "R", "l", "r", "X", "U", "D", "B", "H", "h", "K", "k", "N", "g", "P", "Q", "W"]
 
 func _build() -> void:
 	var t := label("STRECKENBAU", 34, TXT, ital)
@@ -303,15 +303,15 @@ func _build() -> void:
 	for i in PARTS.size():
 		var id: String = PARTS[i]
 		var b := button("", "add:" + id)
-		_add(b, 34 + (i % 8) * 162.5, 160 + (i / 8) * 150, 152, 138)
+		_add(b, 34 + (i % 9) * 144.2, 160 + (i / 9) * 150, 136, 138)
 		var ic := PartIcon.new("UGD" if id == "X" else id)
 		ic.position = Vector2(8, 6)
-		ic.size = Vector2(136, 88)
+		ic.size = Vector2(120, 88)
 		b.add_child(ic)
-		var l := label("Brücke (3 Teile)" if id == "X" else Pieces.DEF[id].n, 16, TXT, bold)
+		var l := label("Brücke (3 Teile)" if id == "X" else Pieces.DEF[id].n, 15, TXT, bold)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.position = Vector2(0, 104)
-		l.size = Vector2(152, 26)
+		l.size = Vector2(136, 26)
 		b.add_child(l)
 	# Teilefolge
 	var n: int = build.seq.length()
@@ -342,6 +342,9 @@ func _build() -> void:
 	_add(button("Tisch / Position", "go:place", false, 26), 446, 700, 280, 66)
 	if build.old:
 		_add(button("Wirklich löschen?" if build.del else "Strecke löschen", "bld:erase", build.del, 26), 738, 700, 290, 66)
+	if Pit.is_pit(build.seq[build.sel]):
+		var left: bool = build.seq[build.sel] == build.seq[build.sel].to_lower()
+		_add(button("Box: " + ("links" if left else "rechts"), "bld:flip", false, 26), 1040, 700, 286, 66)
 	_add(button("SPEICHERN", "bld:save", ok, 32), 34, 784, 400, 78)
 	_add(button("SPEICHERN & FAHREN", "bld:drive", ok, 32), 446, 784, 582, 78)
 	_add(button("Abbrechen", "bld:cancel"), 1040, 784, 286, 78)
@@ -399,7 +402,7 @@ class PartIcon extends Control:
 			col = Color(.30, .42, .62)
 		elif id in ["K", "k"]:
 			col = Color(.60, .34, .16)
-		elif id == "P":
+		elif Pit.is_pit(id):
 			col = Color(.16, .42, .56)
 		elif id == "B":
 			col = Color(.44, .36, .50)
@@ -433,7 +436,7 @@ func _legend(x: float, y: float) -> void:
 func _help() -> void:
 	_head("HILFE")
 	_legend(34, 180)
-	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• Dicht hinter einem Gegner hast du Windschatten und bist auf der Geraden schneller.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 24), 34, 400)
+	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: Durch die Einfahrt in die Boxengasse, in einer freien blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• Dicht hinter einem Gegner hast du Windschatten und bist auf der Geraden schneller.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 24), 34, 400)
 	_add(label("Inoffizielles Fanprojekt, inspiriert von NanoRacer, Carrera Hybrid, DR!FT und Roll-Rennstrecke. Keine Verbindung zu den Marken.", 19, DIM), 34, 700)
 	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
 

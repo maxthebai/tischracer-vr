@@ -6,12 +6,12 @@ func _init():
 	seed(7)
 	var own := {}
 	for k in Pieces.TEMPLATES: own["own_" + k] = {"name": k, "seq": Pieces.TEMPLATES[k]}
-	var extra := ["SPLLLGGGGLLLG", "SGPRGLLGLLNLLG", "SGPLLLGUGDLLLG", "SPGLLRLLGLLG"]
+	var extra := ["SPLLLGGGGLLLG", "SGPRGLLGLLNLLG", "SGPLLLGUGDLLLG", "SPGLLRLLGLLG", "SWLLLGGGGGGGLLLG", "SwLLLGGGGGGGLLLG", "SQLLLGGGGGLLLG", "SqGLLLGGGGGGLLLG"]
 	var made := 0
 	for t in 400:   # Zufallsstrecken mit Boxengasse
-		if made >= 6: break
+		if made >= 8: break
 		var bag: Array = ["L", "L", "R", "G", "l", "K", "N"]; bag.shuffle()
-		var s: String = "S" + ["P", "GP"][t % 2] + "".join(bag)
+		var s: String = "S" + ["P", "GQ", "W", "Gq"][t % 4] + "".join(bag)
 		if not Pieces.overlaps(Pieces.build(s)).is_empty(): continue
 		var cl: String = Pieces._meet(s, "", Pieces.build(s), 4)
 		if cl != "": own["own_z%d" % made] = {"name": "z", "seq": s + cl}; made += 1
@@ -37,9 +37,9 @@ func _init():
 					var pc: Car = cars[5]
 					pc.wear_on = false
 					if fmod(tm, 22.0) > 10.0 and fmod(tm, 22.0) < 15.0:
-						var sl := int(tm / 22.0) % 3 - 1
-						var tg := t.tangent(t.pit.i)
-						pc.pos = t.c[t.pit.i] + tg * sl * .11 + t.side(t.pit.i) * (t.pit.lat * .9); pc.heading = tg.angle() + .15; pc.vel = Vector2.ZERO; pc.idx = t.pit.i; pc.rail = false; pc.pit_mode = 0
+						var sl: float = t.pit.slots[int(tm / 22.0) % t.pit.slots.size()]
+						var ii: int = (t.pit.i0 + int(sl)) % t.n
+						pc.pos = t.pit_point(sl, t.pit.bay); pc.heading = t.tangent(ii).angle() + .15; pc.vel = Vector2.ZERO; pc.idx = ii; pc.rail = false; pc.pit_mode = 0
 				for k in 2:
 					for c in cars: c.step(1/180.0)
 					for a in 6:
@@ -49,10 +49,10 @@ func _init():
 					c.track_progress(1/90.0)
 					if c.impact > .25: hits += 1
 					if mode[i] == 0 and c.pit_mode > 0: st[i] = c.stops
-					if mode[i] > 0 and c.pit_mode == 0 and c.stops == st[i]: miss += 1
+					if mode[i] > 0 and c.pit_mode == 0 and c.stops == st[i] and not c.through: miss += 1
 					mode[i] = c.pit_mode
 					if tm > 3 and not c.in_box and not c.get("rail") and c.speed() < .05 and not (park and i == 5): still += 1/90.0
-					if c.vel.dot(Vector2.from_angle(c.heading)) < -.04: back += 1/90.0
+					if c.vel.dot(Vector2.from_angle(c.heading)) < -.04 and not (park and i == 5): back += 1/90.0
 				tm += 1/90.0
 				if fmod(tm, .5) < 1/90.0 and tm > 4:
 					var o := cars.duplicate(); o.sort_custom(func(a, b): return a.progress() > b.progress())
