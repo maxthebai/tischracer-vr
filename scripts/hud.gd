@@ -36,12 +36,19 @@ func _draw() -> void:
 		_t(Vector2(xs[i], 80), [v.lap, v.cur, v.last, v.best, v.rec][i], 31, Color(1, .8, .2) if i == 4 else UI.TXT, UI.bold)
 	draw_line(Vector2(0, 100), Vector2(W, 100), UI.LINE, 2)
 	# Tempo
-	_t(Vector2(520, 300), str(v.kmh), 190, UI.TXT, UI.ital, HORIZONTAL_ALIGNMENT_CENTER, 360)
-	_t(Vector2(520, 344), v.gear + "  ·  KM/H", 25, UI.DIM, null, HORIZONTAL_ALIGNMENT_CENTER, 360)
-	draw_rect(Rect2(540, 366, 320, 14), UI.PANEL)
-	draw_rect(Rect2(540, 366, 320 * v.gas, 14), Color(.15, .8, .3))
-	draw_rect(Rect2(540, 388, 320, 14), UI.PANEL)
-	draw_rect(Rect2(540, 388, 320 * v.brk, 14), UI.RED)
+	var w: bool = v.get("wear", false)
+	_t(Vector2(520, 262 if w else 300), str(v.kmh), 150 if w else 190, UI.TXT, UI.ital, HORIZONTAL_ALIGNMENT_CENTER, 360)
+	_t(Vector2(520, 294 if w else 344), v.gear + "  ·  KM/H", 22, UI.DIM, null, HORIZONTAL_ALIGNMENT_CENTER, 360)
+	var y0 := 306.0 if w else 366.0
+	_bar(540, y0, 320, v.gas, Color(.15, .8, .3), 10)
+	_bar(540, y0 + 14, 320, v.brk, UI.RED, 10)
+	if w:
+		for k in 2:
+			var val: float = [v.fuel, v.tyre][k]
+			var y := 356.0 + k * 34
+			_t(Vector2(524, y + 18), ["SPRIT", str(v.comp).to_upper()][k], 19, UI.DIM, UI.bold)
+			_bar(616, y, 244, val, Color(.95, .15, .1) if val < .22 else (Color(1, .75, .1) if val < .45 else [Color(.2, .65, 1), Color(.2, .85, .45)][k]), 22)
+			_t(Vector2(868, y + 19), "%d" % roundi(val * 100), 20, UI.TXT, UI.bold)
 	# Sektoren
 	for i in 3:
 		var y := 124 + i * 92
@@ -76,3 +83,7 @@ func _draw() -> void:
 			while fs > 40 and UI.ital.get_string_size(parts[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > 424:
 				fs -= 4
 			_t(Vector2(508, 296 + (i - (parts.size() - 1) * .5) * 110), parts[i], fs, flash_col, UI.ital, HORIZONTAL_ALIGNMENT_CENTER, 438)
+
+func _bar(x: float, y: float, w: float, k: float, c: Color, h: float) -> void:
+	draw_rect(Rect2(x, y, w, h), UI.PANEL)
+	draw_rect(Rect2(x, y, w * clampf(k, 0, 1), h), c)

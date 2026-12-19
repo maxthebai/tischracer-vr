@@ -1,7 +1,7 @@
 extends Node3D
 ## TischRacer MR – Spielablauf, Mixed Reality, Eingabe.
 
-enum S { MENU, PLACE, COUNT, DRIVE, PAUSE, RESULT }
+enum S { MENU, PLACE, COUNT, DRIVE, PAUSE, RESULT, BUILD }
 const DT := 1.0 / 180.0
 const NAMES := ["Kurvenkönig", "Boxenfuchs", "Driftdachs", "Vollgas-Vera", "Schikanen-Siggi"]
 
@@ -33,6 +33,8 @@ var sec_delta := [0.0, 0.0, 0.0]
 var sec_show := [0.0, 0.0, 0.0]
 
 var ui: UI
+var upd: Updater
+var upd_t := 0.0
 var ui_vp: SubViewport
 var ui_quad: MeshInstance3D
 var hud: Hud
@@ -56,6 +58,33 @@ var _hap := 0.0
 var scene_mgr: Node
 var auto_table := false
 var demo := {}
+var ghost_i := 0
+var box_was := false
+var warned := 0
+
+# Ausrichtung auf Tisch oder Boden
+var b_yaw := 0.0
+var surf_p := Vector3.ZERO      # Punkt auf der Fläche
+var surf_n := Vector3.UP
+var surf_ok := false            # Fläche bekannt
+var surf_lock := true           # Strecke bleibt auf der Fläche
+var measuring := false
+var m_pts: Array[Vector3] = []
+var m_marks: Array = []
+var from_controller := false
+var grid_node: MeshInstance3D
+var floors := []
+
+# Baumodus
+var bseq := "S"
+var bsel := 0
+var bid := ""
+var bname := ""
+var bundo: Array = []
+var blast := "G"
+var bdel := false
+var bstick := 0.0
+var btpl := -1
 
 func _ready() -> void:
 	Store.load_all()
@@ -66,6 +95,12 @@ func _ready() -> void:
 	_setup_xr()
 	_setup_panels()
 	_setup_audio()
+	upd = Updater.new()
+	add_child(upd)
+	ui.upd = upd
+	upd.changed.connect(_on_update)
+	if not demo.has("offline"):
+		upd.check()
 	_load_track()
 	if Store.cfg("placed", false):
 		board.transform = _arr_to_tf(Store.cfg("tf", []))
@@ -189,6 +224,14 @@ func _setup_panels() -> void:
 	hud = Hud.new()
 	hud_vp.add_child(hud)
 	hud_quad = _panel_quad(hud_vp, 1.0, float(Hud.H) / Hud.W, 0)
+	grid_node = MeshInstance3D.new()
+	grid_node.mesh = _grid_mesh()
+	grid_node.material_override = _flat(Color(.35, .9, 1, .5), 1)
+	grid_node.material_override.vertex_color_use_as_albedo = true
+	grid_node.material_override.no_depth_test = false
+	grid_node.material_override.cull_mode = BaseMaterial3D.CULL_DISABLED
+	grid_node.visible = false
+	add_child(grid_node)
 	ray = MeshInstance3D.new()
 	var b := BoxMesh.new()
 	b.size = Vector3(.0025, .0025, 1)
@@ -274,13 +317,15 @@ func _load_track() -> void:
 	board.add_child(track)
 	if old_w > 0.0 and board.scale.x < .98:
 		# gleiche Breite auf dem Tisch beibehalten
-		board.scale = Vector3.ONE * clampf(board.scale.x * old_w / track.size.x, .08, 1.0)
+		_set_board(board.position, b_yaw, clampf(board.scale.x * old_w / track.size.x, .08, 1.0))
 	_apply_visual_opts()
 	_place_hud()
 
 func _apply_visual_opts() -> void:
 	track.barriers_node.visible = Store.cfg("barriers", true)
 	track.line_node.visible = Store.cfg("line", false)
+	if track.pit_node:
+		track.pit_node.visible = int(Store.cfg("wear", 1)) > 0 or track.pit.get("lane", false)
 
 func _clear_cars() -> void:
 	for c in cars:
@@ -300,6 +345,13 @@ func _make_car(cls: String, col: Array, nm: String) -> Car:
 	c.accent = col[2]
 	c.node = CarMesh.build(cls, col[1], col[2])
 	c.barriers = Store.cfg("barriers", true)
+	var wear := int(Store.cfg("wear", 1))
+	c.wear_on = wear > 0 and not track.pit.is_empty()
+	var tank := clampf(laps_total * .6, 2.0, 8.0) if race else 6.0
+	c.use_per_m = 1.0 / (tank * (.6 if wear == 2 else 1.0) * track.length)
+	c.laps_goal = laps_total if race else 99
+	c.boost = [.6, .8, 1.0][int(Store.cfg("pace", 2))]
+	c.plan = cars.size() % 3 if tank > 2.5 else cars.size() % 2
 	board.add_child(c.node)
 	cars.append(c)
 	return c
@@ -319,6 +371,10 @@ func _start() -> void:
 		c.place(i)
 	player = _make_car(cls, UI.COLORS[ci], "Du")
 	player.is_player = true
+	player.compound = Store.cfg("tyre", "Mittel")
+	box_was = false
+	warned = 0
+	ghost_i = 0
 	player.place(n_ai)
 	rec_key = Store.key(track.id, track.reverse, cls)
 	ghost = Store.ghost(rec_key) if not race and Store.cfg("ghost", true) else []
@@ -363,11 +419,22 @@ func _process(delta: float) -> void:
 			_drive(delta)
 		S.PLACE:
 			_placing(delta)
+		S.BUILD:
+			_placing(delta)
+			_build_input(delta)
 	if ui_quad.visible:
 		_pointer()
 	else:
 		ray.visible = false
 		dot.visible = false
+	grid_node.visible = state == S.PLACE
+	if grid_node.visible:
+		_place_grid()
+	if upd.state == "loading" and ui.page == "update" and ui_quad.visible:
+		upd_t -= delta
+		if upd_t <= 0.0:
+			upd_t = .25
+			ui.show_page("update")
 	_audio(delta)
 	hud.flash_t -= delta
 	if hud_quad.visible and player and frame % 4 == 0:
@@ -416,15 +483,37 @@ func _drive(delta: float) -> void:
 				c.finished = true
 				c.set_meta("ft", c.total_time)
 	for c in cars:
-		c.sync()
-		c.node.position += Vector3(c.vel.x, 0, c.vel.y) * acc
+		c.sync(acc)
 	_ghost_step(delta)
 	if player:
 		_feedback(delta)
+		_box_info()
 	if end_t > 0.0:
 		end_t += delta
 		if end_t > 4.0:
 			_show_result()
+
+func _box_info() -> void:
+	if not player.wear_on or end_t > 0.0:
+		return
+	if player.in_box:
+		var k := minf(player.fuel, player.tyre)
+		if k < .995:
+			hud.say("BOX  %d %%" % int(k * 100), .15, Color(1, .8, .2))
+			box_was = true
+		elif box_was:
+			box_was = false
+			warned = 0
+			hud.say("FERTIG  LOS!", 1.2, Color(.3, 1, .45))
+			sfx.go.play()
+	elif player.fuel < .22 and warned & 1 == 0:
+		warned |= 1
+		hud.say("SPRIT KNAPP  AB IN DIE BOX", 2.2, Color(1, .45, .2))
+		sfx.light.play()
+	elif player.tyre < .28 and warned & 2 == 0:
+		warned |= 2
+		hud.say("REIFEN AM ENDE  AB IN DIE BOX", 2.2, Color(1, .45, .2))
+		sfx.light.play()
 
 func _player_timing(s1: float, s2: float, done: bool) -> void:
 	if player.sectors[0] != s1:
@@ -495,6 +584,9 @@ func _ghost_step(delta: float) -> void:
 		var t0 := float(ghost[lo * 4])
 		var f := clampf((t - t0) / maxf(.001, float(ghost[hi * 4]) - t0), 0, 1)
 		ghost_node.position = Vector3(lerpf(ghost[lo * 4 + 1], ghost[hi * 4 + 1], f), 0, lerpf(ghost[lo * 4 + 2], ghost[hi * 4 + 2], f))
+		var gp := Vector2(ghost_node.position.x, ghost_node.position.z)
+		ghost_i = track.nearest(gp, ghost_i, 40)
+		ghost_node.position.y = track.ground(gp, ghost_i)[0]
 		ghost_node.rotation.y = -lerp_angle(ghost[lo * 4 + 3], ghost[hi * 4 + 3], f)
 
 func _order() -> Array:
@@ -552,7 +644,12 @@ func _buttons() -> void:
 		if state == S.DRIVE and player and end_t == 0.0:
 			player.reset_on_track()
 		elif state == S.PLACE and xr:
-			_snap_to_controller()
+			if measuring:
+				_measure_point()
+			else:
+				_snap_to_controller()
+		elif state == S.BUILD and xr:
+			_build_add(blast)
 	if by:
 		if state in [S.DRIVE, S.COUNT]:
 			_pause()
@@ -605,11 +702,18 @@ func _rumble(a: float, t: float) -> void:
 
 # ---------------------------------------------------------------- Menü
 
+func _on_update() -> void:
+	if ui.page in ["update", "main"]:
+		ui.show_page(ui.page)
+	if upd.state == "ready":
+		upd.install()
+
 func _open_menu(p: String) -> void:
+	ui.set_meta("lock", surf_lock)
 	ui.show_page(p)
 	ui_quad.visible = true
 	ptr_down = true   # gehaltenen Trigger nicht als Klick werten
-	_place_menu.call_deferred(p == "place")
+	_place_menu.call_deferred(p in ["place", "build"])
 
 func _head_yaw() -> float:
 	var f := -cam.global_basis.z
@@ -656,6 +760,14 @@ func _pointer() -> void:
 	if not ok:
 		q = Vector2(-50, -50)
 		_set_ray(from, from + dir * .6)
+		if state == S.BUILD and dir.length() > 0:
+			var hit := _build_pick(from, dir.normalized())
+			if hit.size() > 0:
+				_set_ray(from, hit[1])
+				if down and not ptr_down and hit[0] != bsel:
+					bsel = hit[0]
+					_build_refresh()
+					sfx.click.play()
 	dot.visible = ok
 	ray.visible = xr != null
 	if q != ptr:
@@ -711,6 +823,31 @@ func _on_action(id: String) -> void:
 				_open_menu("place")
 			else:
 				ui.show_page(arg)
+		"update":
+			match arg:
+				"check":
+					upd.check()
+				"load":
+					upd.download()
+				"install":
+					upd.install()
+				"cancel":
+					upd.cancel()
+		"tab":
+			ui.own_page = 0
+			ui.tab = int(arg)
+			ui.show_page("main")
+		"ownpage":
+			ui.own_page = (ui.own_page + 1) % (1 + (Store.data.own.size() - 1) / 7)
+			ui.show_page("main")
+		"build":
+			_build_enter(arg)
+		"add":
+			_build_add(arg)
+		"bld":
+			_build_cmd(arg)
+		"key":
+			_build_key(arg)
 		"back":
 			ui.show_page(back_page)
 		"start", "restart":
@@ -737,13 +874,29 @@ func _on_action(id: String) -> void:
 			_default_place()
 		"findtable":
 			_find_table(true)
+		"floor":
+			_to_floor()
+		"measure":
+			_measure_start()
+		"nudge":
+			_nudge(float(arg) * .001)
+		"flat":
+			surf_n = Vector3.UP
+			_set_board(board.position, b_yaw, board.scale.x)
+			_info(_level_text())
+		"lock":
+			surf_lock = not surf_lock
+			_set_board(board.position, b_yaw, board.scale.x)
+			ui.set_meta("lock", surf_lock)
+			ui.show_page("place")
 		"placed":
 			auto_table = false
+			_measure_stop()
 			_save_place()
 			ui.info = ""
 			state = state_before_place
 			_place_hud()
-			_open_menu("pause" if state == S.PAUSE else "main")
+			_open_menu("pause" if state == S.PAUSE else ("build" if state == S.BUILD else "main"))
 
 func _apply_car_opts() -> void:
 	_apply_visual_opts()
@@ -773,6 +926,14 @@ func _cycle(k: String, d: int) -> void:
 			Store.put(k, posmod(int(Store.cfg(k, 0)) + d, 3))
 		"assist":
 			Store.put(k, posmod(int(Store.cfg(k, 1)) + d, 3))
+		"tyre":
+			var ty := Car.TYRES.keys()
+			Store.put(k, ty[posmod(ty.find(Store.cfg(k, "Mittel")) + d, 3)])
+		"wear":
+			Store.put(k, posmod(int(Store.cfg(k, 1)) + d, 3))
+			_apply_visual_opts()
+		"pace":
+			Store.put(k, posmod(int(Store.cfg(k, 2)) + d, 3))
 		"vol":
 			Store.put(k, clampi(int(Store.cfg(k, 70)) + d * 10, 0, 100))
 
@@ -780,39 +941,188 @@ func _cycle(k: String, d: int) -> void:
 
 func _arr_to_tf(a: Array) -> Transform3D:
 	if a.size() < 5:
-		return Transform3D(Basis.IDENTITY, Vector3(0, .75, -1))
-	return Transform3D(Basis(Vector3.UP, a[3]).scaled(Vector3.ONE * float(a[4])), Vector3(a[0], a[1], a[2]))
+		a = [0.0, .75, -1.0, 0.0, .5]
+	b_yaw = a[3]
+	if a.size() >= 12:
+		surf_n = Vector3(a[5], a[6], a[7]).normalized()
+		surf_p = Vector3(a[8], a[9], a[10])
+		surf_ok = a[11] > 0.5
+	return Transform3D(_level_basis(b_yaw).scaled(Vector3.ONE * float(a[4])), Vector3(a[0], a[1], a[2]))
 
 func _save_place() -> void:
 	Store.put("placed", true)
-	Store.put("tf", [board.position.x, board.position.y, board.position.z, board.rotation.y, board.scale.x])
+	Store.put("tf", [board.position.x, board.position.y, board.position.z, b_yaw, board.scale.x, surf_n.x, surf_n.y, surf_n.z, surf_p.x, surf_p.y, surf_p.z, 1.0 if surf_ok else 0.0])
 	Store.save_all()
 
+func _level_basis(yaw: float) -> Basis:
+	var b := Basis(Vector3.UP, yaw)
+	if surf_n.y < .99999:
+		b = Basis(Quaternion(Vector3.UP, surf_n)) * b
+	return b
+
+## Unterkante der Strecke unter dem Brett-Nullpunkt
+func _lift(s: float) -> float:
+	return (.0036 if track and track.custom else .0066) * s + .0004
+
+func _surface_y(x: float, z: float) -> float:
+	return surf_p.y - (surf_n.x * (x - surf_p.x) + surf_n.z * (z - surf_p.z)) / surf_n.y
+
 func _set_board(p: Vector3, yaw: float, s: float) -> void:
-	board.transform = Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * clampf(s, .08, 1.5)), p)
+	s = clampf(s, .08, 1.5)
+	b_yaw = yaw
+	if surf_ok and surf_lock:
+		p.y = _surface_y(p.x, p.z) + _lift(s)
+	board.transform = Transform3D(_level_basis(yaw).scaled(Vector3.ONE * s), p)
+
+func _set_surface(p: Vector3, normal: Vector3) -> void:
+	surf_p = p
+	surf_n = normal
+	surf_ok = true
+	surf_lock = true
+	_set_board(board.position, b_yaw, board.scale.x)
+
+func _level_text() -> String:
+	var deg := rad_to_deg(surf_n.angle_to(Vector3.UP))
+	return "Neigung %s°, Höhe %s cm. " % [("%.1f" % deg).replace(".", ","), ("%.1f" % (_surface_y(board.position.x, board.position.z) * 100.0)).replace(".", ",")] + "Schwebt oder versinkt die Strecke noch? Mit Höhe ± nachstellen."
+
+## Auf den von der Quest erkannten Boden legen
+func _to_floor() -> void:
+	auto_table = false
+	from_controller = false
+	var p := Vector3.ZERO
+	var nn := Vector3.UP
+	var found := false
+	for f in floors:
+		if is_instance_valid(f) and f.is_inside_tree():
+			var gt: Transform3D = f.global_transform.orthonormalized()
+			for ax: Vector3 in [gt.basis.z, gt.basis.y]:
+				if absf(ax.y) > .985:
+					nn = ax * signf(ax.y)
+					p = gt.origin
+					found = absf(p.y) < .4
+					break
+	if not found:
+		p = Vector3.ZERO
+		nn = Vector3.UP
+	_set_surface(p, nn)
+	_info(("Boden aus deinem Raum-Scan. " if found else "Boden der Quest übernommen (kein Raum-Scan gefunden). ") + _level_text())
+	sfx.lap.play()
+
+func _measure_start() -> void:
+	auto_table = false
+	_measure_stop()
+	measuring = true
+	_info("Punkt 1 von 3: Rechten Controller flach auf die Fläche legen und A drücken. Danach zwei weitere Punkte, möglichst weit auseinander.")
+
+func _measure_stop() -> void:
+	measuring = false
+	m_pts.clear()
+	for m in m_marks:
+		m.queue_free()
+	m_marks.clear()
+
+func _measure_point() -> void:
+	var p := rh.global_position - Vector3(0, float(Store.cfg("ctrl_off", .022)), 0)
+	for q in m_pts:
+		if q.distance_to(p) < .22:
+			_info("Zu nah am letzten Punkt. Geh mindestens 25 cm weiter weg und drück nochmal A.")
+			return
+	m_pts.append(p)
+	var m := MeshInstance3D.new()
+	var sp := SphereMesh.new()
+	sp.radius = .012
+	sp.height = .024
+	m.mesh = sp
+	m.material_override = _flat(Color(1, .8, .2), 5)
+	add_child(m)
+	m.global_position = p
+	m_marks.append(m)
+	sfx.light.play()
+	_rumble(.5, .06)
+	if m_pts.size() < 3:
+		_info("Punkt %d von 3: Controller an einer anderen Stelle flach auflegen und A drücken." % (m_pts.size() + 1))
+		return
+	var a := m_pts[1] - m_pts[0]
+	var b := m_pts[2] - m_pts[0]
+	var nn := a.cross(b)
+	var flat := nn.length() / maxf(.001, maxf(a.length(), maxf(b.length(), a.distance_to(b))))
+	nn = nn.normalized() * signf(nn.y)
+	var mid := (m_pts[0] + m_pts[1] + m_pts[2]) / 3.0
+	if flat < .12:
+		_measure_start()
+		_info("Die drei Punkte lagen fast auf einer Linie. Bitte als Dreieck messen. Punkt 1 von 3: auflegen und A.")
+		return
+	if nn.angle_to(Vector3.UP) > deg_to_rad(8):
+		_measure_start()
+		_info("Die Fläche wäre über 8° schief, da ist wohl ein Punkt verrutscht. Nochmal: Punkt 1 von 3 auflegen und A.")
+		return
+	_measure_stop()
+	from_controller = true
+	_set_surface(mid, nn)
+	if Vector2(board.position.x - mid.x, board.position.z - mid.z).length() > 2.0:
+		_set_board(mid, b_yaw, board.scale.x)
+	_info("Fläche gemessen. " + _level_text())
+	sfx.best.play()
+
+func _nudge(d: float) -> void:
+	auto_table = false
+	if surf_ok and surf_lock:
+		surf_p.y += d
+		if from_controller:   # Korrektur für die nächste Messung merken
+			Store.put("ctrl_off", clampf(float(Store.cfg("ctrl_off", .022)) - d, 0.0, .06))
+		_set_board(board.position, b_yaw, board.scale.x)
+	else:
+		_set_board(board.position + Vector3(0, d, 0), b_yaw, board.scale.x)
+	_info(_level_text() if surf_ok else "Höhe geändert.")
+
+func _grid_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in range(-8, 9):
+		var x := k * .25
+		var w := .0022 if k % 4 == 0 else .0010
+		for j in 16:
+			var z0 := -2.0 + j * .25
+			var z1 := z0 + .25
+			var fade := func(z: float) -> Color: return Color(1, 1, 1, clampf(1.0 - Vector2(x, z).length() / 2.0, 0, 1))
+			for t in 2:
+				var m := func(a: float, b: float) -> Vector3: return Vector3(a, 0, b) if t == 0 else Vector3(b, 0, a)
+				for q in [[x - w, z0], [x + w, z0], [x + w, z1], [x - w, z0], [x + w, z1], [x - w, z1]]:
+					st.set_color(fade.call(q[1]))
+					st.add_vertex(m.call(q[0], q[1]))
+	var msh := st.commit()
+	return msh
+
+func _place_grid() -> void:
+	var p := board.position
+	p.y -= _lift(board.scale.x) - .0012
+	grid_node.transform = Transform3D(_level_basis(b_yaw), p)
 
 func _default_place() -> void:
 	var yaw := _head_yaw()
 	var s := board.scale.x if Store.cfg("placed", false) else 1.5 / track.size.x
 	var d := Vector3(-sin(yaw), 0, -cos(yaw))
 	var p := cam.global_position + d * (.40 + track.size.y * s * .5)
-	p.y = .76
+	p.y = board.position.y if Store.cfg("placed", false) else .76
 	_set_board(p, yaw, s)
 
 func _set_size(w: float) -> void:
 	auto_table = false
 	if w == 0.0:
-		var p := board.position
-		p.y = .004
-		_set_board(p, board.rotation.y, 1.0)
+		_set_board(board.position, b_yaw, 1.0)
+		_to_floor()
 	else:
-		_set_board(board.position, board.rotation.y, w / track.size.x)
+		_set_board(board.position, b_yaw, w / track.size.x)
 
 func _snap_to_controller() -> void:
 	auto_table = false
 	var p := rh.global_position
-	p.y -= .022
-	_set_board(p, board.rotation.y, board.scale.x)
+	p.y -= float(Store.cfg("ctrl_off", .022))
+	from_controller = true
+	surf_n = Vector3.UP
+	_set_surface(p, Vector3.UP)
+	_set_board(p, b_yaw, board.scale.x)
+	_info(_level_text())
 	sfx.lap.play()
 	_rumble(.5, .06)
 
@@ -823,7 +1133,7 @@ func _placing(delta: float) -> void:
 	var gr := rh.get_float("grip") > .6
 	var mode := (1 if gl else 0) + (2 if gr else 0)
 	if mode != _grab.get("mode", 0):
-		_grab = {mode = mode, tf = board.transform, l = lh.global_position, r = rh.global_position, yaw = _hand_yaw(lh if mode == 1 else rh)}
+		_grab = {mode = mode, tf = board.transform, l = lh.global_position, r = rh.global_position, by = b_yaw, yaw = _hand_yaw(lh if mode == 1 else rh)}
 		if mode:
 			auto_table = false
 	if mode == 3:
@@ -837,21 +1147,25 @@ func _placing(delta: float) -> void:
 		var s := clampf(t.basis.get_scale().x * k, .08, 1.5)
 		k = s / t.basis.get_scale().x
 		var off := (t.origin - m0).rotated(Vector3.UP, dy)
-		_set_board(m1 + Vector3(off.x * k, off.y, off.z * k), t.basis.get_euler().y + dy, s)
+		_set_board(m1 + Vector3(off.x * k, off.y, off.z * k), float(_grab.by) + dy, s)
 	elif mode:
 		var c := lh if mode == 1 else rh
 		var t: Transform3D = _grab.tf
 		var dy := _hand_yaw(c) - float(_grab.yaw)
 		var p0: Vector3 = _grab.l if mode == 1 else _grab.r
 		var off := (t.origin - p0).rotated(Vector3.UP, dy)
-		_set_board(c.global_position + off, t.basis.get_euler().y + dy, t.basis.get_scale().x)
+		_set_board(c.global_position + off, float(_grab.by) + dy, t.basis.get_scale().x)
 	var st := rh.get_vector2("primary")
 	var sl := lh.get_vector2("primary")
+	if state == S.BUILD:
+		return
 	if st.length() > .25 or absf(sl.y) > .25:
 		auto_table = false
 		var tw := -st.x * delta * 1.2 if absf(st.x) > absf(st.y) else 0.0
 		var sc := 1.0 + st.y * delta * .7 if absf(st.y) >= absf(st.x) else 1.0
-		_set_board(board.position + Vector3(0, (sl.y * delta * .12 if absf(sl.y) > .25 else 0.0), 0), board.rotation.y + tw, board.scale.x * sc)
+		if absf(sl.y) > .25 and surf_ok and surf_lock:
+			surf_p.y += sl.y * delta * .04
+		_set_board(board.position + Vector3(0, (sl.y * delta * .04 if absf(sl.y) > .25 else 0.0), 0), b_yaw + tw, board.scale.x * sc)
 
 func _hand_yaw(c: XRController3D) -> float:
 	var f := -c.global_basis.z
@@ -876,6 +1190,8 @@ func _place_hud() -> void:
 	var w := clampf(track.size.x * s * .72, .62, 1.7)
 	var h := w * Hud.H / Hud.W
 	(hud_quad.mesh as QuadMesh).size = Vector2(w, h)
+	if track.custom:
+		ext += .04
 	hud_quad.global_position = board.position + d * (ext + .10) + Vector3(0, h * .5 + .04, 0)
 	var to := cp - hud_quad.global_position
 	hud_quad.global_rotation = Vector3(clampf(-atan2(to.y, Vector2(to.x, to.z).length()), -.7, .2), atan2(to.x, to.z), 0)
@@ -904,6 +1220,7 @@ func _recreate_anchors() -> void:
 	if scene_mgr == null:
 		return
 	tables.clear()
+	floors.clear()
 	if scene_mgr.call("are_scene_anchors_created"):
 		scene_mgr.call("remove_scene_anchors")
 	scene_mgr.call("create_scene_anchors")
@@ -911,6 +1228,9 @@ func _recreate_anchors() -> void:
 func _on_anchor(node: Object, entity: Object) -> void:
 	var labels: PackedStringArray = entity.call("get_semantic_labels")
 	for l in labels:
+		if l.to_lower().contains("floor"):
+			floors.append(node)
+			return
 		if l.to_lower().contains("table") or l.to_lower().contains("desk"):
 			tables.append([node, entity])
 			await get_tree().create_timer(1.0).timeout
@@ -965,7 +1285,12 @@ func _find_table(by_user: bool) -> void:
 	var to := cam.global_position - p
 	if Vector3(sin(yaw), 0, cos(yaw)).dot(to) < 0:
 		yaw += PI
-	_set_board(p + Vector3(0, .004, 0), yaw, minf(lx / track.size.x, lz / track.size.y) * .97)
+	from_controller = false
+	surf_n = Vector3.UP
+	surf_p = p
+	surf_ok = true
+	surf_lock = true
+	_set_board(p, yaw, minf(lx / track.size.x, lz / track.size.y) * .97)
 	_info("Tisch gefunden: %d × %d cm. Passt die Lage nicht, einfach mit der Grifftaste verschieben." % [roundi(lx * 100), roundi(lz * 100)])
 	sfx.lap.play()
 
@@ -993,7 +1318,7 @@ func _update_hud() -> void:
 		sub = "%s · %s m · %s" % ["Rennen" if race else "Training", ("%.1f" % track.length).replace(".", ","), cls],
 		lap = "%d/%d" % [mini(player.lap + 1, laps_total), laps_total] if race else str(player.lap),
 		cur = Store.fmt(player.lap_time) if player.cp > 0 else "0.000", last = Store.fmt(player.last_lap), best = Store.fmt(player.best_lap), rec = Store.fmt(Store.record(rec_key)),
-		kmh = int(player.kmh()), gear = "R" if player.vel.dot(f) < -.02 else "D", gas = player.in_throttle, brk = player.in_brake,
+		kmh = int(player.kmh()), gear = "R" if player.vel.dot(f) < -.02 else "D", gas = player.in_throttle, brk = player.in_brake, wear = player.wear_on, fuel = player.fuel, tyre = player.tyre, comp = player.compound,
 		s = sec_show, sd = sec_delta}
 	var o := _order()
 	var rows := []
@@ -1004,6 +1329,8 @@ func _update_hud() -> void:
 			gap = "+%.1f s" % maxf(0, (o[0].progress() - c.progress()) / maxf(.5, track.length / maxf(6.0, c.best_lap if c.best_lap > 0 else 12.0)))
 			if o[0].finished and c.finished:
 				gap = "+%.2f s" % (float(c.get_meta("ft")) - float(o[0].get_meta("ft")))
+		if c.in_box:
+			gap = "BOX"
 		rows.append({me = c == player, col = c.color, name = c.name, gap = gap})
 	hud.order = rows
 	hud.queue_redraw()
@@ -1019,7 +1346,7 @@ func _audio(_delta: float) -> void:
 			var k := clampf(c.speed() / c.p[0], 0, 1)
 			var gear := fmod(k * 4.0, 1.0) if k < .98 else 1.0
 			var rpm := .55 + k * .9 + gear * .35 + c.in_throttle * .10
-			p.position = Vector3(c.pos.x, .02, c.pos.y)
+			p.position = Vector3(c.pos.x, .02 + c.y, c.pos.y)
 			p.pitch_scale = lerpf(p.pitch_scale, rpm, .25)
 			p.volume_db = linear_to_db(vol * (.55 if c == player else .20) * (.5 + .5 * c.in_throttle))
 		else:
@@ -1032,3 +1359,247 @@ func _audio(_delta: float) -> void:
 		whine.pitch_scale = .5 + player.speed() * .9
 		skid.position = Vector3(player.pos.x, .02, player.pos.y)
 		whine.position = skid.position
+
+# ---------------------------------------------------------------- Streckenbaukasten
+
+func _build_enter(id: String) -> void:
+	_clear_cars()
+	hud_quad.visible = false
+	bid = id
+	bundo.clear()
+	bdel = false
+	btpl = -1
+	if id == "":
+		bseq = "SG"
+		var k := 1
+		while Store.data.get("own", {}).has("own%d" % k):
+			k += 1
+		bid = "own%d" % k
+		bname = "Eigenbau %d" % k
+	else:
+		var o: Dictionary = Store.data.own[id]
+		bseq = o.seq
+		bname = o.name
+	bsel = bseq.length() - 1
+	# Brett so verschieben, dass die Strecke beim Bauen liegen bleibt
+	var b := Pieces.build(bseq)
+	var ctr := _bounds_center(b)
+	state = S.BUILD
+	_build_refresh(false)
+	_set_board(board.transform * Vector3(-ctr.x, 0, -ctr.y), b_yaw, board.scale.x)
+	_open_menu("build")
+
+static func _bounds_center(b: Dictionary) -> Vector2:
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for i in b.c.size():
+		var w := Vector2.ONE * maxf(b.l[i], b.r[i])
+		lo = lo.min(b.c[i] - w)
+		hi = hi.max(b.c[i] + w)
+	return (lo + hi) * .5
+
+func _build_refresh(update_ui := true) -> void:
+	var b := Pieces.build(bseq)
+	var bad := Pieces.overlaps(b)
+	var marks := {}
+	for k in bad:
+		marks[k] = "bad"
+	if not marks.has(bsel):
+		marks[bsel] = "sel"
+	if track:
+		board.remove_child(track)
+		track.queue_free()
+	track = Track.new()
+	track.id = "_bau"
+	track.setup_custom(bseq, false, true, [], marks)
+	board.add_child(track)
+	var gap: float = b.end.length()
+	ui.build = {seq = bseq, sel = bsel, name = bname, len = track.length, size = track.size, closed = b.closed, bad = bad.size(), gap = gap, level = b.level, undo = not bundo.is_empty(), old = Store.data.get("own", {}).has(bid), del = bdel}
+	if update_ui and ui.page == "build":
+		ui.show_page("build")
+
+func _levels_ok(s: String) -> bool:
+	var l := 0
+	for ch in s:
+		l += 1 if ch == "U" else (-1 if ch == "D" else 0)
+		if l < 0 or l > 1 or l == 1 and ch == "P":
+			return false
+	return true
+
+func _build_set(s: String, sel: int) -> void:
+	bundo.append([bseq, bsel])
+	if bundo.size() > 60:
+		bundo.pop_front()
+	bseq = s
+	bsel = clampi(sel, 0, s.length() - 1)
+	bdel = false
+	_build_refresh()
+
+func _build_add(id: String) -> void:
+	var ins := "UGD" if id == "X" else id
+	if bseq.length() > 70:
+		ui.info = "Mehr als 70 Teile gehen nicht."
+		_build_refresh()
+		return
+	var s := bseq.substr(0, bsel + 1) + ins + bseq.substr(bsel + 1)
+	if not _levels_ok(s):
+		ui.info = {"U": "Höher geht es nicht, du bist schon oben.", "D": "Für eine Abfahrt musst du zuerst hochfahren.", "X": "Hier bist du schon auf der Brücke.", "P": "Die Boxengasse geht nur am Boden."}.get(id, "Das passt hier nicht.")
+		_build_refresh()
+		return
+	ui.info = ""
+	blast = id
+	sfx.click.play()
+	_build_set(s, bsel + ins.length())
+
+func _build_cmd(c: String) -> void:
+	ui.info = ""
+	match c:
+		"undo":
+			if not bundo.is_empty():
+				var u: Array = bundo.pop_back()
+				bseq = u[0]
+				bsel = u[1]
+				_build_refresh()
+		"del":
+			if bsel == 0:
+				ui.info = "Das Startteil bleibt immer drin."
+				_build_refresh()
+				return
+			var s := bseq.substr(0, bsel) + bseq.substr(bsel + 1)
+			var cut := bseq[bsel]
+			if not _levels_ok(s) and cut in ["U", "D"]:   # passende Rampe mit entfernen
+				var o := bseq.find("D", bsel) if cut == "U" else bseq.rfind("U", bsel)
+				if o > 0:
+					s = bseq.substr(0, mini(o, bsel)) + bseq.substr(mini(o, bsel) + 1, absi(o - bsel) - 1) + bseq.substr(maxi(o, bsel) + 1)
+			if _levels_ok(s):
+				_build_set(s, bsel - 1)
+		"left", "right":
+			bsel = posmod(bsel + (1 if c == "right" else -1), bseq.length())
+			_build_refresh()
+		"end":
+			bsel = bseq.length() - 1
+			_build_refresh()
+		"new":
+			_build_set("S", 0)
+		"tpl":
+			btpl = (btpl + 1) % Pieces.TEMPLATES.size()
+			var k: String = Pieces.TEMPLATES.keys()[btpl]
+			ui.info = "Vorlage: " + k
+			_build_set(Pieces.TEMPLATES[k], 99)
+		"close":
+			var add := Pieces.close(bseq)
+			if Pieces.build(bseq).closed:
+				ui.info = "Die Strecke ist schon geschlossen."
+				_build_refresh()
+			elif add == "":
+				ui.info = "Von hier finde ich keinen Weg zurück zum Start. Nimm ein paar Teile weg oder bau näher heran."
+				_build_refresh()
+			else:
+				ui.info = "%d Teile ergänzt." % add.length()
+				_build_set(bseq + add, 99)
+		"save", "drive":
+			if not _build_save():
+				return
+			_build_leave()
+			if c == "drive":
+				_start()
+		"cancel":
+			_build_leave()
+		"erase":
+			if not bdel:
+				bdel = true
+				ui.info = "Nochmal tippen, um „%s“ endgültig zu löschen." % bname
+				_build_refresh()
+			else:
+				Store.data.own.erase(bid)
+				_forget(bid)
+				Store.put("track", "heckenhoim")
+				_build_leave()
+		"name":
+			ui.show_page("keys")
+
+func _forget(id: String) -> void:
+	for d in ["records", "sectors"]:
+		for k in Store.data.get(d, {}).keys():
+			if k.begins_with(id + "|"):
+				Store.data[d].erase(k)
+	Store.save_all()
+
+func _build_save() -> bool:
+	var b := Pieces.build(bseq)
+	if not b.closed:
+		ui.info = "Die Strecke ist noch offen. Tippe auf „Automatisch schließen“."
+	elif not Pieces.overlaps(b).is_empty():
+		ui.info = "Die roten Teile liegen übereinander. Nutze eine Brücke oder bau sie um."
+	else:
+		var t := Track.new()
+		t.setup_custom(bseq, false, false)
+		if not Store.data.has("own"):
+			Store.data["own"] = {}
+		if Store.data.own.has(bid) and Store.data.own[bid].seq != bseq:
+			_forget(bid)
+		Store.data.own[bid] = {"name": bname, "seq": bseq, "line": t.line_offsets()}
+		t.free()
+		Store.put("track", bid)
+		Store.save_all()
+		ui.info = ""
+		return true
+	_build_refresh()
+	return false
+
+func _build_leave() -> void:
+	var ctr := _bounds_center(Pieces.build(bseq))
+	var keep := board.transform * Vector3(ctr.x, 0, ctr.y)
+	var s := board.scale.x
+	ui.info = ""
+	ui.tab = 1
+	state = S.MENU
+	track.size.x = 0.0   # Größe nicht an die Vorschau anpassen
+	_load_track()
+	_set_board(keep, b_yaw, s)
+	_save_place()
+	_open_menu("main")
+
+func _build_input(delta: float) -> void:
+	if xr == null:
+		return
+	var x := rh.get_vector2("primary").x
+	bstick -= delta
+	if absf(x) < .5:
+		bstick = 0.0
+	elif bstick <= 0.0:
+		bstick = .22
+		_build_cmd("right" if x > 0 else "left")
+
+## Teil unter dem Zeigestrahl: [Index, Punkt]
+func _build_pick(from: Vector3, dir: Vector3) -> Array:
+	var best := INF
+	var out := []
+	for i in range(0, track.n, 3):
+		var w: Vector3 = board.transform * Vector3(track.c[i].x, track.h[i], track.c[i].y)
+		var t := (w - from).dot(dir)
+		if t < .05:
+			continue
+		var d := w.distance_to(from + dir * t)
+		if d < .13 * board.scale.x and d + t * .02 < best:
+			best = d + t * .02
+			out = [track.part[i], w]
+	return out
+
+func _build_key(k: String) -> void:
+	match k:
+		"ok":
+			if bname.strip_edges() == "":
+				bname = "Eigenbau"
+			_build_refresh(false)
+			ui.show_page("build")
+			return
+		"del":
+			bname = bname.left(-1)
+		"space":
+			bname += " "
+		_:
+			if bname.length() < 18:
+				bname += k if bname == "" or bname.ends_with(" ") else k.to_lower()
+	ui.build["name"] = bname
+	ui.show_page("keys")

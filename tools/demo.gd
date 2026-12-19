@@ -31,36 +31,54 @@ func run():
 	await process_frame
 	DirAccess.remove_absolute("user://tischracer.json")
 	m = load("res://main.tscn").instantiate()
+	m.demo["offline"] = "1"
 	root.add_child(m)
 	await process_frame
 	room()
-	m._set_board(Vector3(0, .757, -.35), 0, 1.55 / 3.0)
-	view(Vector3(0,1.62,.85), Vector3(0,1.45,-.4), 62)
+	var eye := Vector3(0,1.62,.85)
+	var at := Vector3(0,1.45,-.4)
+	m._set_board(Vector3(0, .757, -.35), 0, 1.5 / 3.0)
+	view(eye, at, 62)
+	m._set_surface(Vector3(0, .7527, -.35), Vector3.UP); m._info(m._level_text())
 	m._open_menu("place"); await shot("1_platzieren")
-	m._on_action("placed"); await shot("2_menue")
+	view(Vector3(0,1.5,.75), Vector3(0,.75,-.4), 68); m.ui_quad.visible = false; await shot("1b_raster")
+	view(eye, at, 62); m._on_action("placed"); await shot("2_menue")
 	m._on_action("go:opts"); await shot("3_optionen")
-	m._on_action("go:help"); await shot("3b_hilfe")
+	m.upd.version = "1.2.0"; m.upd.state = "found"; m.upd.total = 110876280; m.upd.notes = "Beispieltext"; m.ui.show_page("main"); await shot("3c_menue_update"); m.ui.show_page("update"); await shot("3d_update")
+	m.upd.state = "idle"
 	m.demo["auto"] = "1"
-	view(Vector3(0,1.55,.62), Vector3(0,.80,-.42), 68)
-	Store.put("ai", 5)
-	m._start(); m.count_t = 3.8; await shot("4_start")
-	m.count_t = 99; await shot("5_los")
-	m.set_process(false); sim(7.0); m._update_hud(); await shot("6_rennen")
+	# Rennen mit Boxenstopp auf Heckenhoim
+	Store.put("ai", 5); m._start(); m.count_t = 99; await shot("5_los")
+	m.set_process(false)
+	view(Vector3(0,1.5,.60), Vector3(0,.85,-.42), 68); sim(8.0); m._update_hud(); await shot("6_rennen")
+	m.player.fuel = .2; m.player.tyre = .3
+	for i in 60 * 14:
+		m._drive(1/60.0)
+		if m.player.in_box and m.player.fuel > .5: break
+	m._update_hud(); await shot("7_box")
 	var pp: Vector3 = m.player.node.global_position
-	view(pp + Vector3(.05,.16,.22), pp, 45); await shot("7_auto")
-	for i in 60: if m.state == 3: sim(1.0)
-	view(Vector3(0,1.62,.85), Vector3(0,1.45,-.4), 62); m._update_hud(); await shot("8_ergebnis")
-	print("state ", m.state, " lap ", m.player.lap)
-	# Training mit Geist
-	m._on_action("menu"); Store.put("race", false); Store.put("line", true); Store.put("ghost", true); m._apply_visual_opts(); m._start(); sim(14); m._update_hud()
-	view(Vector3(0,1.35,.45), Vector3(0,.78,-.38), 62); await shot("9_training")
-	# Autoparade
-	m._on_action("menu"); m.ui_quad.visible=false; m.track.line_node.visible=false
-	var i := 0
-	for c in Car.CLASSES:
-		var nd: Node3D = CarMesh.build(c, UI.COLORS[i][1], UI.COLORS[i][2]); m.board.add_child(nd)
-		nd.position = Vector3(-1.22 + (i % 2) * .13, 0, -.5 + .16 * (i / 2) ); nd.rotation.y = .9; i += 1
-	var ce: Vector3 = m.board.to_global(Vector3(-1.15,0,-.34))
-	view(ce + Vector3(.10,.12,.17), ce, 42); await shot("10_autos")
-	view(ce + Vector3(-.16,.06,.13), ce, 42); await shot("11_autos")
+	view(pp + Vector3(.12,.16,.22), pp, 45); await shot("7b_box_nah")
+	# Baukasten
+	m.set_process(true); view(eye, at, 62); m._on_action("menu"); m._on_action("tab:1"); await shot("8_eigenbau_leer")
+	m._on_action("build:")
+	for p in ["L", "L", "X", "R"]: m._on_action("add:" + p)
+	await shot("9_bau")
+	m._on_action("bld:close"); await shot("9b_geschlossen")
+	var k := 0
+	for t in Pieces.TEMPLATES:
+		m._on_action("bld:new"); m._build_set(Pieces.TEMPLATES[t], 0); m.bname = t
+		m._on_action("bld:save")
+		print(t, " gespeichert ", m.state == 0, " s ", m.board.scale.x, " pos ", m.board.position)
+		m._set_board(Vector3(0, .757, -.35), 0, 1.5 / m.track.size.x)
+		m.ui_quad.visible = false
+		view(Vector3(0,1.45,.50), Vector3(0,.74,-.36), 58); await shot("t%d_strecke" % k)
+		if t.begins_with("Achter") or t.begins_with("Berg"):
+			Store.put("ai", 4); m._start(); m.count_t = 99; m.set_process(false); m._countdown(.01); sim(6.5); m._update_hud()
+			view(Vector3(-.55,1.06,.42), Vector3(0,.76,-.36), 52); await shot("t%d_rennen" % k)
+			m.set_process(true); m._on_action("menu")
+		k += 1
+		if k < 4: m._on_action("build:")
+	view(eye, at, 62); m._open_menu("main"); await shot("10_eigenbau_liste")
+	m._on_action("build:own1"); m._on_action("bld:name"); m._on_action("key:X"); await shot("11_name")
+	m._on_action("key:ok"); m._on_action("add:G"); m._on_action("add:H"); await shot("12_bau_fehler")
 	quit()

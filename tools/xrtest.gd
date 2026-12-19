@@ -69,3 +69,36 @@ func controllers(m):
 	R.set_input("trigger", 1.0); for i in 4: await process_frame
 	R.set_input("trigger", 0.0); for i in 4: await process_frame
 	print("Klick FERTIG -> Seite ", m.ui.page, " (soll pause), Punkt ", m.ptr)
+	# 3-Punkt-Messung auf 1° schiefer Ebene
+	R.set_input("ax_button", false); m._on_action("go:place"); m._on_action("measure"); await process_frame
+	var nn := Vector3(.0175, 1, 0).normalized()
+	for mp in [Vector2(-.5, -.8), Vector2(.5, -.8), Vector2(0, -1.6)]:
+		var py: float = .02 - nn.x * mp.x / nn.y + .022
+		pose(R, Vector3(mp.x, py, mp.y)); await process_frame
+		R.set_input("ax_button", true); await process_frame; await process_frame
+		R.set_input("ax_button", false); await process_frame; await process_frame
+	print("Messung: Neigung %.2f° (soll 1.00), Abweichung Fläche %.2f mm, Text: %s" % [rad_to_deg(m.surf_n.angle_to(Vector3.UP)), absf(m._surface_y(.3, -1.0) - (.02 - nn.x * .3 / nn.y)) * 1000, m.ui.info])
+	var low: Vector3 = m.board.transform * Vector3(1.0, -.0066, .5)
+	print("Unterkante über Fläche: %.2f mm" % ((low.y - m._surface_y(low.x, low.z)) * 1000))
+	# Greifen mit fixierter Höhe
+	R.set_input("grip", 1.0); await process_frame; await process_frame
+	pose(R, Vector3(.3, .5, -1.2)); await process_frame; await process_frame
+	R.set_input("grip", 0.0); await process_frame
+	low = m.board.transform * Vector3(-1.0, -.0066, .5)
+	print("nach Anheben: Unterkante %.2f mm über Fläche, Brett " % ((low.y - m._surface_y(low.x, low.z)) * 1000), m.board.position)
+	m._on_action("nudge:5"); print("Höhe +5: ", m.surf_p.y, " Offset ", Store.cfg("ctrl_off", .022))
+	m._on_action("placed"); m._on_action("menu"); m._on_action("build:")
+	for p in ["L", "L", "L", "X"]: m._on_action("add:" + p)
+	await process_frame
+	var w: Vector3 = m.board.transform * Vector3(m.track.c[50].x, 0, m.track.c[50].y)
+	m.ui_quad.global_position = Vector3(0, 5, 0)
+	var fr := w + Vector3(.2, 1.0, .6); pose(R, fr, Basis.looking_at(w - fr)); R.set_input("trigger", 0.0)
+	for i in 4: await process_frame
+	R.set_input("trigger", 1.0); for i in 3: await process_frame
+	R.set_input("trigger", 0.0); for i in 3: await process_frame
+	print("Teil per Strahl gewählt: ", m.bsel, " (soll ", m.track.part[50], ")")
+	R.set_input("primary", Vector2(1, 0)); await process_frame; await process_frame; R.set_input("primary", Vector2.ZERO)
+	print("Stick rechts -> ", m.bsel)
+	m._on_action("bld:end"); m._on_action("bld:close"); m._on_action("bld:drive"); await process_frame
+	print("Gebaut & gestartet: state ", m.state, " Strecke ", m.track.id, " ", m.bseq, " Autos ", m.cars.size(), " unten %.2f mm" % (((m.board.transform * Vector3(0, -.0036, 0)).y - m._surface_y(m.board.position.x, m.board.position.z)) * 1000))
+	quit()

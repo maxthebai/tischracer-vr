@@ -15,6 +15,8 @@ const COLORS := [["Rot", Color(.80, .05, .05), Color(.95, .95, .95)], ["Gelb", C
 const AI := ["Anfänger", "Normal", "Profi", "Legende"]
 const LAPS := [3, 5, 10, 20]
 const STEER := ["Linker Stick", "Lenkrad (beide Hände)", "Rechte Hand neigen"]
+const WEAR := ["Aus", "Normal", "Schnell"]
+const PACE := ["60 %", "80 %", "100 %"]
 const ASSIST := ["Aus", "Leicht", "Stark"]
 
 static var bold: Font = load("res://fonts/TitilliumWeb-Bold.ttf")
@@ -27,6 +29,10 @@ var result_rows := []
 var result_title := ""
 var info := ""
 var infos := {}
+var tab := 0
+var own_page := 0
+var build := {}
+var upd: Updater
 
 func _init() -> void:
 	size = Vector2(W, H)
@@ -95,6 +101,9 @@ func show_page(p: String) -> void:
 		"pause": _pause()
 		"result": _result()
 		"help": _help()
+		"build": _build()
+		"keys": _keys()
+		"update": _update()
 	queue_redraw()
 
 func _add(c: Control, x: float, y: float, w := 0.0, h := 0.0) -> Control:
@@ -105,17 +114,84 @@ func _add(c: Control, x: float, y: float, w := 0.0, h := 0.0) -> Control:
 		c.size = Vector2(w, h)
 	return c
 
+func _own_info(id: String) -> Dictionary:
+	var o: Dictionary = Store.data.own[id]
+	if not infos.has(id) or infos[id].seq != o.seq or infos[id].name != o.name:
+		var t := Track.new()
+		t.setup_custom(o.seq, false, false, o.get("line", []))
+		infos[id] = {seq = o.seq, name = o.name, w = snappedf(t.size.x, .1), h = snappedf(t.size.y, .1), len = t.length, o = t.outer, i = t.inner}
+		t.free()
+	return infos[id]
+
+func _tab(t: String, k: int, x: float, w: float) -> void:
+	var b := button(t, "tab:%d" % k, false, 21)
+	for st in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(st, box(Color(.24, .05, .05) if tab == k else PANEL, RED if tab == k else LINE, 2, 2))
+	_add(b, x, 102, w, 38)
+
+func _update() -> void:
+	_head("APP-UPDATE")
+	_add(label("Installiert: Version " + upd.current, 26, DIM), 34, 172)
+	var st := upd.state
+	var big := {"idle": "", "checking": "Suche nach Updates …", "none": "Du hast die neueste Version.", "found": "Version %s ist da!" % upd.version, "building": "Version %s wird auf GitHub noch gebaut." % upd.version, "loading": "Version %s wird geladen …" % upd.version, "ready": "Geladen. Jetzt im Installer bestätigen.", "error": upd.message}
+	_add(label(big.get(st, ""), 40, Color(.35, 1, .5) if st in ["none", "ready"] else (Color(1, .45, .4) if st == "error" else TXT), bold), 34, 214)
+	if st == "loading":
+		var p := upd.progress()
+		var a := ColorRect.new()
+		a.color = PANEL
+		_add(a, 34, 300, 1290, 46)
+		var b := ColorRect.new()
+		b.color = RED
+		_add(b, 34, 300, maxf(2, 1290 * p), 46)
+		_add(label("%d %%  ·  %d von %d MB" % [int(p * 100), int(p * upd.total / 1e6), int(upd.total / 1e6)], 26), 34, 356)
+	elif st == "ready":
+		var l := label("Falls die Quest fragt: „Installieren aus dieser Quelle“ für TischRacer MR erlauben und danach hier nochmal auf „Installieren“ tippen. Deine Bestzeiten und Strecken bleiben erhalten. Nach der Installation startest du die App einfach neu.", 25)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD
+		_add(l, 34, 300, 1290, 160)
+	elif st == "building":
+		_add(label("Das dauert meist 5 bis 10 Minuten. Such danach einfach nochmal.", 25), 34, 300)
+	elif st == "found":
+		_add(label("NEU IN DIESER VERSION", 22, DIM), 34, 290)
+		var l := label(upd.notes.left(1100), 22)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD
+		l.clip_text = true
+		_add(l, 34, 322, 1290, 420)
+	_add(button("‹  Zurück", "back"), 34, 780, 318, 78)
+	if st == "found":
+		_add(button("LADEN & INSTALLIEREN", "update:load", true, 34), 780, 780, 546, 78)
+	elif st == "loading":
+		_add(button("Abbrechen", "update:cancel"), 1008, 780, 318, 78)
+	elif st == "ready":
+		_add(button("INSTALLIEREN", "update:install", true, 34), 908, 780, 418, 78)
+	elif st != "checking":
+		_add(button("Nochmal suchen", "update:check"), 1008, 780, 318, 78)
+
 func _main() -> void:
+	if upd:
+		var has := upd.state in ["found", "ready", "loading"]
+		_add(button(("UPDATE %s  ›" % upd.version) if has else "Version " + upd.current, "go:update", has, 24 if has else 18), 430, 26, 280 if has else 170, 50)
 	var cur: String = Store.cfg("track", "heckenhoim")
-	_add(label("STRECKE WÄHLEN", 22, DIM), 34, 108)
-	for i in Track.IDS.size():
-		var id: String = Track.IDS[i]
+	var own: Array = Store.data.get("own", {}).keys()
+	_tab("ORIGINALSTRECKEN", 0, 34, 318)
+	_tab("EIGENBAU (%d)" % own.size(), 1, 364, 318)
+	var ids: Array = Track.IDS
+	if tab == 1:
+		own_page = clampi(own_page, 0, maxi(0, (own.size() - 1) / 7))
+		ids = ["+"] + own.slice(own_page * 7, own_page * 7 + 7)
+	for i in ids.size():
+		var id: String = ids[i]
+		var px := 34 + (i % 2) * 330
+		var py := 148 + (i / 2) * 146
+		if id == "+":
+			var nb := button("＋  Neue Strecke\nbauen" if own.size() < 70 else "Voll", "build:", true, 28)
+			_add(nb, px, py, 318, 134)
+			continue
 		var b := button("", "track:" + id)
 		if id == cur:
 			b.add_theme_stylebox_override("normal", box(Color(.20, .06, .06), RED, 3, 10))
 			b.add_theme_stylebox_override("hover", box(Color(.26, .07, .07), RED, 3, 10))
-		_add(b, 34 + (i % 2) * 330, 144 + (i / 2) * 146, 318, 134)
-		var nf: Dictionary = infos[id]
+		_add(b, px, py, 318, 134)
+		var nf: Dictionary = infos[id] if tab == 0 else _own_info(id)
 		var m := Outline.new(nf.o, nf.i, Vector2(nf.w, nf.h), 2.4)
 		m.position = Vector2(10, 18)
 		m.size = Vector2(136, 98)
@@ -127,21 +203,30 @@ func _main() -> void:
 		l.add_theme_constant_override("line_spacing", -8)
 		b.add_child(l)
 		var l2 := label("%s × %s m · %s m" % [str(nf.w).replace(".", ","), str(nf.h).replace(".", ","), ("%.1f" % nf.len).replace(".", ",")], 15, DIM)
-		l2.position = Vector2(152, 94)
+		l2.position = Vector2(152, 94 if tab == 0 else 74)
 		b.add_child(l2)
+		if tab == 1:
+			var eb := _arrow("Bearbeiten", "build:" + id)
+			eb.add_theme_font_size_override("font_size", 16)
+			_add(eb, px + 204, py + 99, 108, 29)
+	if tab == 1 and own.size() > 7:
+		_add(button("Weitere Strecken  ›", "ownpage", false, 20), 34, 736, 648, 36)
+	elif tab == 1 and own.is_empty():
+		_add(label("Baue aus Carrera-Hybrid-Teilen deine\neigene Strecke, mit Brücken, Steilkurven\nund Boxengasse.", 24, DIM), 370, 160)
 	var x := 712.0
-	_add(label("RENNEN", 22, DIM), x, 108)
+	_add(label("RENNEN", 22, DIM), x, 106)
 	var race: bool = Store.cfg("race", true)
 	var rows := [["Modus", "Rennen" if race else "Training", "race"], ["Fahrzeug", Store.cfg("cls", "GT3"), "cls"], ["Farbe", COLORS[int(Store.cfg("color", 0))][0], "color"], ["Richtung", "Rückwärts (RW)" if Store.cfg("rev", false) else "Vorwärts (FW)", "rev"]]
 	if race:
 		rows += [["Runden", str(LAPS[int(Store.cfg("laps", 1))]), "laps"], ["Gegner", str(int(Store.cfg("ai", 3))), "ai"], ["KI-Stärke", AI[int(Store.cfg("level", 1))], "level"]]
 	else:
 		rows += [["Geist", "An" if Store.cfg("ghost", true) else "Aus", "ghost"]]
-	_rows(rows, x, 144, 614, 64)
+	rows += [["Reifen", Store.cfg("tyre", "Mittel"), "tyre"], ["Sprit & Reifen", WEAR[int(Store.cfg("wear", 1))], "wear"]]
+	_rows(rows, x, 142, 614, 52)
 	var rec := Store.record(Store.key(cur, Store.cfg("rev", false), Store.cfg("cls", "GT3")))
-	_add(label("DEINE BESTZEIT", 18, DIM), x, 612)
-	_add(label(Store.fmt(rec) + (" s" if rec > 0 else ""), 40, Color(1, .80, .2), ital), x, 630)
-	_add(button("STARTEN", "start", true, 44), x + 290, 606, 324, 92)
+	_add(label("DEINE BESTZEIT", 18, DIM), x, 618)
+	_add(label(Store.fmt(rec) + (" s" if rec > 0 else ""), 40, Color(1, .80, .2), ital), x, 636)
+	_add(button("STARTEN", "start", true, 44), x + 290, 616, 324, 92)
 	_add(button("Tisch / Position", "go:place"), 34, 780, 318, 78)
 	_add(button("Steuerung & Optionen", "go:opts"), 364, 780, 318, 78)
 	_add(button("Hilfe", "go:help"), x, 780, 301, 78)
@@ -179,21 +264,156 @@ func _head(t: String) -> void:
 func _opts() -> void:
 	_head("STEUERUNG & OPTIONEN")
 	var on := func(k, d): return "An" if Store.cfg(k, d) else "Aus"
-	_rows([["Lenkung", STEER[int(Store.cfg("steer", 0))], "steer"], ["Fahrhilfe", ASSIST[int(Store.cfg("assist", 1))], "assist"], ["Banden", on.call("barriers", true), "barriers"], ["Ideallinie", on.call("line", false), "line"], ["Vibration", on.call("haptic", true), "haptic"], ["Motorsound", "%d %%" % int(Store.cfg("vol", 70)), "vol"]], 34, 180, 1000, 78)
-	_add(label("Ohne Banden darfst du über Gras und Kies, wirst dort aber deutlich langsamer.", 22, DIM), 34, 664)
+	_rows([["Lenkung", STEER[int(Store.cfg("steer", 0))], "steer"], ["Fahrhilfe", ASSIST[int(Store.cfg("assist", 1))], "assist"], ["Banden", on.call("barriers", true), "barriers"], ["Ideallinie", on.call("line", false), "line"], ["Vibration", on.call("haptic", true), "haptic"], ["Tempo", PACE[int(Store.cfg("pace", 2))], "pace"], ["Motorsound", "%d %%" % int(Store.cfg("vol", 70)), "vol"]], 34, 180, 1000, 70)
+	_add(label("Ohne Banden darfst du über Gras und Kies, wirst dort aber deutlich langsamer.", 22, DIM), 34, 690)
 	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
 
 func _place() -> void:
-	_head("STRECKE AUF DEN TISCH STELLEN")
-	var t := label("1.  Rechten Controller in der Mitte auf den Tisch legen und  A  drücken – die Strecke rastet dort ein.\n2.  Grifftaste halten: Strecke mit der Hand verschieben und drehen.\n3.  Beide Grifftasten halten: größer oder kleiner ziehen.\n4.  Rechter Stick: links/rechts drehen, hoch/runter Größe.", 25)
-	_add(t, 34, 172)
-	_add(label("GRÖSSE", 22, DIM), 34, 372)
+	_head("STRECKE AUFSTELLEN")
+	_add(label("1  FLÄCHE FINDEN", 22, DIM), 34, 170)
+	_add(button("Tisch suchen", "findtable"), 34, 202, 312, 84)
+	_add(button("Auf den Boden", "floor"), 358, 202, 312, 84)
+	_add(button("3-Punkt-Messung", "measure", true), 682, 202, 312, 84)
+	_add(button("Vor mich stellen", "infront"), 1006, 202, 320, 84)
+	_add(label("Am genauesten ist die 3-Punkt-Messung. Schnell geht auch: Controller auf die Fläche legen und A drücken.", 20, DIM), 34, 292)
+	_add(label("2  FEIN AUSRICHTEN", 22, DIM), 34, 336)
 	for i in 4:
-		_add(button([["Kleiner Tisch\n1,0 m breit", "size:1.0"], ["Esstisch\n1,5 m breit", "size:1.5"], ["Großer Tisch\n2,0 m breit", "size:2.0"], ["Original 1:50\nauf dem Boden", "size:0"]][i][0], ["size:1.0", "size:1.5", "size:2.0", "size:0"][i], false, 25), 34 + i * 324, 406, 312, 104)
-	_add(button("Tisch automatisch suchen", "findtable"), 34, 536, 636, 78)
-	_add(button("Vor mich stellen", "infront"), 682, 536, 636, 78)
-	_add(label(info, 22, Color(1, .80, .2)), 34, 640, 1290, 100)
+		_add(button(["Höhe −5 mm", "−1 mm", "+1 mm", "Höhe +5 mm"][i], ["nudge:-5", "nudge:-1", "nudge:1", "nudge:5"][i], false, 24), 34 + i * 162, 368, 150, 74)
+	_add(button("Waagerecht", "flat", false, 24), 682, 368, 312, 74)
+	var lk: bool = get_meta("lock", true)
+	_add(button("Höhe fixiert: " + ("An" if lk else "Aus"), "lock", false, 24), 1006, 368, 320, 74)
+	_add(label("3  GRÖSSE", 22, DIM), 34, 462)
+	for i in 4:
+		_add(button([["Kleiner Tisch\n1,0 m breit", "size:1.0"], ["Esstisch\n1,5 m breit", "size:1.5"], ["Großer Tisch\n2,0 m breit", "size:2.0"], ["Original 1:50\nauf dem Boden", "size:0"]][i][0], ["size:1.0", "size:1.5", "size:2.0", "size:0"][i], false, 24), 34 + i * 324, 494, 312, 92)
+	_add(label("Grifftaste: verschieben und drehen. Beide Grifftasten: Größe. Rechter Stick: drehen und Größe. Linker Stick: Höhe.", 20, DIM), 34, 594)
+	var l := label(info, 23, Color(1, .80, .2))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_add(l, 34, 640, 1290, 100)
 	_add(button("FERTIG", "placed", true, 36), 34, 780, 318, 78)
+
+const PARTS := ["G", "L", "R", "l", "r", "X", "U", "D", "P", "N", "g", "H", "h", "K", "k", "B"]
+
+func _build() -> void:
+	var t := label("STRECKENBAU", 34, TXT, ital)
+	_add(t, 34, 102)
+	_add(button(str(build.name) + "  ✎", "bld:name", false, 22), 300, 106, 330, 42)
+	var st := "%d Teile · %s m Strecke · %s × %s m" % [build.seq.length(), ("%.2f" % build.len).replace(".", ","), ("%.2f" % build.size.x).replace(".", ","), ("%.2f" % build.size.y).replace(".", ",")]
+	_add(label(st, 23, DIM), 654, 108)
+	for i in PARTS.size():
+		var id: String = PARTS[i]
+		var b := button("", "add:" + id)
+		_add(b, 34 + (i % 8) * 162.5, 160 + (i / 8) * 150, 152, 138)
+		var ic := PartIcon.new("UGD" if id == "X" else id)
+		ic.position = Vector2(8, 6)
+		ic.size = Vector2(136, 88)
+		b.add_child(ic)
+		var l := label("Brücke (3 Teile)" if id == "X" else Pieces.DEF[id].n, 16, TXT, bold)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.position = Vector2(0, 104)
+		l.size = Vector2(152, 26)
+		b.add_child(l)
+	# Teilefolge
+	var n: int = build.seq.length()
+	var w := minf(44.0, 1290.0 / n)
+	for i in n:
+		var pc := Panel.new()
+		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.add_theme_stylebox_override("panel", box(Color(.1, .45, .6) if i == build.sel else PANEL, Color(.6, .95, 1) if i == build.sel else LINE, 1))
+		_add(pc, 34 + i * w, 466, w - 3, 44)
+		var ic := PartIcon.new(build.seq[i])
+		ic.position = Vector2(2, 3)
+		ic.size = Vector2(w - 7, 38)
+		pc.add_child(ic)
+	_add(button("‹  Teil", "bld:left"), 34, 524, 150, 62)
+	_add(button("Teil  ›", "bld:right"), 194, 524, 150, 62)
+	_add(button("Ans Ende", "bld:end", false, 24), 354, 524, 160, 62)
+	_add(button("Teil entfernen", "bld:del"), 524, 524, 250, 62)
+	_add(button("Rückgängig", "bld:undo"), 784, 524, 200, 62)
+	_add(button("Vorlage", "bld:tpl"), 994, 524, 160, 62)
+	_add(button("Leeren", "bld:new"), 1164, 524, 162, 62)
+	var ok: bool = build.closed and build.bad == 0
+	var msg := "Strecke geschlossen, bereit zum Fahren!" if ok else ("Rote Teile überschneiden sich." if build.bad > 0 else "Noch offen: %s m bis zum Start.%s" % [("%.2f" % build.gap).replace(".", ","), " Du bist auf der Brücke." if build.level > 0 else ""])
+	_add(label(msg, 27, Color(.35, 1, .5) if ok else (Color(1, .45, .4) if build.bad > 0 else Color(1, .8, .2)), bold), 34, 602)
+	var l := label(info if info != "" else "Neue Teile kommen hinter das blaue Teil. Anwählen: auf ein Teil zeigen und Trigger, oder rechter Stick. A wiederholt das letzte Teil.", 20, DIM if info == "" else Color(1, .8, .2))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_add(l, 34, 646, 1290, 60)
+	_add(button("Automatisch schließen", "bld:close", not build.closed, 27), 34, 700, 400, 66)
+	_add(button("Tisch / Position", "go:place", false, 26), 446, 700, 280, 66)
+	if build.old:
+		_add(button("Wirklich löschen?" if build.del else "Strecke löschen", "bld:erase", build.del, 26), 738, 700, 290, 66)
+	_add(button("SPEICHERN", "bld:save", ok, 32), 34, 784, 400, 78)
+	_add(button("SPEICHERN & FAHREN", "bld:drive", ok, 32), 446, 784, 582, 78)
+	_add(button("Abbrechen", "bld:cancel"), 1040, 784, 286, 78)
+
+func _keys() -> void:
+	_head("NAME DER STRECKE")
+	var pc := Panel.new()
+	pc.add_theme_stylebox_override("panel", box(PANEL, RED, 3))
+	_add(pc, 34, 180, 1290, 90)
+	_add(label(str(build.name) + "|", 48, TXT, bold), 60, 188)
+	var rows := ["1234567890", "QWERTZUIOPÜ", "ASDFGHJKLÖÄ", "YXCVBNM-"]
+	for y in rows.size():
+		for x in rows[y].length():
+			_add(button(rows[y][x], "key:" + rows[y][x], false, 34), 34 + x * 118 + (y % 2) * 20, 296 + y * 96, 108, 86)
+	_add(button("⌫", "key:del", false, 34), 34 + 8 * 118 + 20, 584, 160, 86)
+	_add(button("Leerzeichen", "key:space"), 34, 690, 800, 74)
+	_add(button("FERTIG", "key:ok", true, 36), 1006, 780, 320, 78)
+
+class PartIcon extends Control:
+	var id: String
+	func _init(i: String) -> void:
+		id = i
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _draw() -> void:
+		var b := Pieces.build(id)
+		var c: PackedVector2Array = b.c
+		c.append(b.end)
+		var l := PackedVector2Array()
+		var r := PackedVector2Array()
+		var lo := Vector2(INF, INF)
+		var hi := -lo
+		for i in c.size():
+			var k := mini(i, b.l.size() - 1)
+			var t := (c[mini(i + 1, c.size() - 1)] - c[maxi(i - 1, 0)]).normalized()
+			var s := Vector2(-t.y, t.x)
+			l.append(c[i] - s * b.l[k])
+			r.append(c[i] + s * b.r[k])
+			for q in [l[i], r[i]]:
+				lo = lo.min(q)
+				hi = hi.max(q)
+		# alle Bilder um 90° drehen, damit "vorwärts" nach oben zeigt
+		var d := hi - lo
+		var f := minf(size.x / maxf(d.y, .4), size.y / maxf(d.x, .34))
+		var ctr := (lo + hi) * .5
+		var map := func(q: Vector2) -> Vector2: return Vector2((q.y - ctr.y) * f, -(q.x - ctr.x) * f) + size * .5
+		var road := PackedVector2Array()
+		for q in l:
+			road.append(map.call(q))
+		var rr := r.duplicate()
+		rr.reverse()
+		for q in rr:
+			road.append(map.call(q))
+		var col := Color(.36, .38, .40)
+		if id in ["U", "D", "UGD"]:
+			col = Color(.30, .42, .62)
+		elif id in ["K", "k"]:
+			col = Color(.60, .34, .16)
+		elif id == "P":
+			col = Color(.16, .42, .56)
+		elif id == "B":
+			col = Color(.44, .36, .50)
+		draw_colored_polygon(road, col)
+		for e in [l, r]:
+			var q := PackedVector2Array()
+			for v in e:
+				q.append(map.call(v))
+			draw_polyline(q, Color(.93, .93, .93) if id != "S" else Color(1, .3, .25), 2.0, true)
+		var m: Vector2 = size * .5
+		if id in ["U", "D", "UGD", "B"] and size.x > 60:
+			for k in (2 if id == "UGD" else 1):
+				var y := m.y + (0 if id != "UGD" else (-18 + 36 * k))
+				var up := -8.0 if id == "U" or id == "B" or id == "UGD" and k == 1 else 8.0
+				draw_polyline(PackedVector2Array([Vector2(m.x - 12, y - up * .5), Vector2(m.x, y + up * .5), Vector2(m.x + 12, y - up * .5)]), Color.WHITE, 3.0, true)
 
 func _pause() -> void:
 	_head("PAUSE")
@@ -212,7 +432,7 @@ func _legend(x: float, y: float) -> void:
 func _help() -> void:
 	_head("HILFE")
 	_legend(34, 180)
-	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 25), 34, 420)
+	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 24), 34, 400)
 	_add(label("Inoffizielles Fanprojekt, inspiriert von NanoRacer, Carrera Hybrid, DR!FT und Roll-Rennstrecke. Keine Verbindung zu den Marken.", 19, DIM), 34, 700)
 	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
 

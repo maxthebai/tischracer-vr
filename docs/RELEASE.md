@@ -1,12 +1,12 @@
-Erste Version: Mixed-Reality-Rennspiel mit 1:50-Autos auf deinem echten Tisch, für Meta Quest 3S (auch Quest 3, 2 und Pro).
+**Neu in 1.1.0**
 
-**Drin:** 8 Strecken vorwärts und rückwärts (u. a. Heckenhoim, Strandvoort, Carlo del Monte), 6 Fahrzeugklassen, Rennen gegen bis zu 5 KI-Fahrer, Training mit Geist, Banden, Drift, Sektorzeiten, Fahrhilfen und drei Lenkarten.
+- **Streckenbaukasten:** Eigene Strecken aus Teilen nach Carrera-Hybrid-Maßen bauen. 16 Bausteine, automatisches Schließen, Vorlagen, eigene Namen.
+- **Brücken, Steilkurven, Bodenwellen:** Überführungen mit echter Höhe, sogar ein Achter geht.
+- **Boxengasse:** Sprit und Reifen nutzen sich ab. In der blauen Box anhalten, bis „Fertig“ erscheint. Die KI-Fahrer stoppen auch.
+- **Reifen Weich, Mittel, Hart** und Tempo 60, 80 oder 100 %.
+- **Plan auf Boden oder Tisch:** 3-Punkt-Messung mit dem Controller, Hilfsraster und Höhe in Millimetern.
+- **Updates in der App:** Neue Versionen direkt in der Brille laden und installieren.
 
-**Installieren**
-1. Entwicklermodus der Quest in der Meta-Horizon-App einschalten.
-2. `TischRacerMR.apk` mit SideQuest oder `adb install -r TischRacerMR.apk` installieren.
-3. In der Quest unter Apps → „Unbekannte Quellen“ starten.
-
-**Hinweis:** Auf simuliertem Headset getestet, noch nicht auf einer echten Quest.
+Bestzeiten und Einstellungen bleiben beim Update erhalten.
 
 Inoffizielles Fanprojekt, keine Verbindung zu NanoRacer, Carrera, Sturmkind oder Roll-Rennstrecke.

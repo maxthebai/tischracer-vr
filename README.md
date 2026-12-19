@@ -6,7 +6,8 @@ Mixed-Reality-Rennspiel für die **Meta Quest 3S**: 1:50-Autos fahren auf deinem
 
 | | |
 |---|---|
-| ![Autos](docs/autos.jpg) | ![Menü](docs/menue.jpg) |
+| ![Achter mit Brücke](docs/bruecke.jpg) | ![Boxengasse und Brücke](docs/bergundtal.jpg) |
+| ![Streckenbaukasten](docs/baukasten.jpg) | ![Boxenstopp](docs/box.jpg) |
 
 *Die Bilder stammen aus dem Bildschirmtest mit künstlichem Tisch. Auf der Quest siehst du stattdessen dein Zimmer.*
 
@@ -16,11 +17,27 @@ Mixed-Reality-Rennspiel für die **Meta Quest 3S**: 1:50-Autos fahren auf deinem
 2. APK aus den [Releases](../../releases) laden und mit SideQuest oder `adb install -r TischRacerMR.apk` installieren.
 3. Auf der Quest unter Apps → „Unbekannte Quellen“ → **TischRacer MR** starten.
 
+Ab Version 1.1.0 meldet die App neue Versionen selbst: oben im Hauptmenü auf **UPDATE** tippen. Dafür fragt sie beim Start die Releases dieses Repos bei GitHub ab, andere Daten werden nicht übertragen.
+
 ## Strecke aufstellen
 
-- Rechten Controller in der Mitte auf den Tisch legen und **A** drücken, oder
-- **Tisch automatisch suchen** (braucht die Freigabe „Räumliche Daten“ und einen im Raum-Setup markierten Tisch).
-- Grifftaste: verschieben und drehen. Beide Grifftasten: Größe. „Original 1:50“ legt die Matte in echter Größe auf den Boden.
+Im Menü **Tisch / Position**:
+
+- **3-Punkt-Messung** (am genauesten): Rechten Controller nacheinander an drei Stellen flach auflegen und jeweils **A** drücken. Die Strecke übernimmt Höhe und Neigung.
+- **Auf den Boden** oder **Tisch suchen** nutzt den Raum-Scan der Quest.
+- Schnell: Controller auf die Fläche legen und **A** drücken.
+- **Höhe ± 1 / 5 mm** gleicht den Rest aus und wird für die nächste Messung gemerkt.
+- Grifftaste: verschieben und drehen. Beide Grifftasten: Größe. Bei „Höhe fixiert“ bleibt die Strecke dabei auf der Fläche.
+
+## Eigene Strecken bauen
+
+Im Hauptmenü **Eigenbau → Neue Strecke bauen**. Neue Teile kommen hinter das blau markierte Teil. Auf ein Teil zeigen und Trigger drücken wählt es aus, **A** wiederholt das letzte Teil, **Automatisch schließen** sucht passende Teile bis zum Start.
+
+Maße: Gerade 25 × 43,3 cm, Standardkurve 60° mit 37,5 cm Radius, weite Kurve 30° mit 112,5 cm Radius. Haarnadel, Steilkurve, Engstelle, Bodenwelle, Rampen, Boxengasse und halbe Gerade sind eigene Interpretationen ohne offizielle Maße.
+
+## Boxenstopp
+
+Mit **Sprit & Reifen** (Aus, Normal, Schnell) leeren sich Tank und Reifen. In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen haben mehr Grip und halten kürzer, harte umgekehrt.
 
 ## Steuerung
 
@@ -56,6 +73,8 @@ Godot 4.6.3 mit Android-Export-Vorlagen, dann:
 godot --path . --import
 godot --headless --path . -s tools/sim.gd        # Rundenzeiten aller Strecken prüfen
 godot --path . -s tools/demo.gd -- --out=/tmp/x  # Testbilder ohne Headset
+./tools/xrtest.sh                # Headset-Ablauf mit Monado simulieren
+godot --headless --path . -s tools/updtest.gd    # Updater prüfen
 ```
 
 Die APK baut auch GitHub Actions (Workflow „APK bauen“). Ohne Headset lässt sich das Spiel am PC mit Pfeiltasten und Maus testen.
