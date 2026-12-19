@@ -1,0 +1,46 @@
+name: APK bauen
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+env:
+  GODOT: 4.6.3
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Godot und Android-SDK
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/$GODOT-stable
+          curl -fsSLo g.zip $B/Godot_v$GODOT-stable_linux.x86_64.zip && unzip -q g.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v$GODOT-stable_linux.x86_64 /usr/local/bin/godot
+          curl -fsSLo t.tpz $B/Godot_v$GODOT-stable_export_templates.tpz
+          D=~/.local/share/godot/export_templates; mkdir -p $D && unzip -q t.tpz -d $D && mv $D/templates $D/$GODOT.stable
+          rm g.zip t.tpz
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "build-tools;36.1.0" "build-tools;35.0.1" "platforms;android-36" "ndk;29.0.14206865" > /dev/null
+          mkdir -p ~/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.6.tres
+          ./tools/setup.sh
+      - name: Export
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
+        run: |
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$PWD/debug.keystore
+          mkdir -p build
+          godot --headless --path . --import || true
+          godot --headless --path . --install-android-build-template --export-release Quest build/TischRacerMR.apk
+          test -s build/TischRacerMR.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: TischRacerMR, path: build/TischRacerMR.apk }
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --title "TischRacer MR $GITHUB_REF_NAME" --notes-file docs/RELEASE.md
+          gh release upload "$GITHUB_REF_NAME" build/TischRacerMR.apk --clobber
