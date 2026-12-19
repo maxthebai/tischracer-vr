@@ -3,7 +3,8 @@ class_name Updater extends Node
 
 signal changed
 
-const REPO := "maxthebai/nanoracer-vr"
+const REPO := "maxthebai/tischracer-vr"
+const OWNER := "https://github.com/maxthebai/"   # Download auch nach einer Umbenennung des Repos erlauben
 const FILE := "user://update.apk"
 
 var state := "idle"      # idle, checking, none, found, building, loading, ready, error
@@ -71,7 +72,7 @@ func check() -> void:
 	url = ""
 	for a in d.get("assets", []):
 		var u := str(a.get("browser_download_url", ""))
-		if str(a.get("name", "")).ends_with(".apk") and u.begins_with("https://github.com/%s/" % REPO):
+		if str(a.get("name", "")).ends_with(".apk") and u.begins_with(OWNER):
 			url = u
 			total = int(a.get("size", 0))
 			digest = str(a.get("digest", "")) if a.get("digest") != null else ""

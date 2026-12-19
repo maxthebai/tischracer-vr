@@ -1,3 +1,7 @@
+**Neu in 2.0.1**
+
+- Updates in der App funktionieren wieder, nachdem das Projekt auf GitHub umbenannt wurde. Wer Version 2.0.0 oder älter hat, muss diese APK einmal von Hand installieren.
+
 **Neu in 2.0.0**
 
 - **Acht neue Strecken:** Tannengrund, Hafenring, Dünenlauf, Frostbogen, Vulkania, Albtraum, Viadukt und Steilwand, alle mit Boxengasse. Sie ersetzen die bisherigen Strecken.
