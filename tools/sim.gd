@@ -5,7 +5,7 @@ func lap_test(t: Track, cl: String) -> String:
 	var imp := 0; var tm := 0.0; var fly := 0.0
 	while c.lap < 3 and tm < 150:
 		c.impact = 0
-		c.drive_ai([c], 1/90.0)
+		Car.sense([c]); c.drive_ai([c], 1/90.0)
 		for k in 2: c.step(1/180.0)
 		c.track_progress(1/90.0)
 		if c.impact > .15: imp += 1
@@ -36,7 +36,8 @@ func _init():
 				c.wear_on = true; c.use_per_m = 1.0 / (4.0 * t.length); c.laps_goal = 8; c.plan = s % 3; cars.append(c)
 			var tm := 0.0; var us := Time.get_ticks_usec(); var fr := 0; var low := 1.0
 			while tm < 300 and cars.any(func(c): return c.lap < 8):
-				for c in cars: c.drive_ai(cars, 1/90.0)
+				Car.sense(cars)
+				for c in cars: c.r_cars = cars; c.drive_ai(cars, 1/90.0)
 				for k in 2:
 					for c in cars: c.step(1/180.0)
 					for a in 6:

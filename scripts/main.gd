@@ -367,7 +367,8 @@ func _start() -> void:
 	var lvl := int(Store.cfg("level", 1))
 	for i in n_ai:
 		var c := _make_car(cls, UI.COLORS[(ci + 1 + i) % UI.COLORS.size()], NAMES[i])
-		c.skill = [.66, .79, .90, .985][lvl] - i * .018 + randf_range(-.008, .008)
+		c.skill = [.66, .79, .90, .985][lvl] - i * .006 + randf_range(-.008, .008)
+		c.ai_setup(i, int(Store.cfg("fight", 1)))
 		c.place(i)
 	player = _make_car(cls, UI.COLORS[ci], "Du")
 	player.is_player = true
@@ -390,6 +391,7 @@ func _start() -> void:
 	end_t = 0.0
 	acc = 0.0
 	for c in cars:
+		c.r_cars = cars
 		c.sync()
 	ui_quad.visible = false
 	_place_hud()
@@ -457,6 +459,7 @@ func _drive(delta: float) -> void:
 	if end_t == 0.0:
 		_read_input()
 	acc += delta
+	Car.sense(cars)
 	for c in cars:
 		c.impact = 0.0
 		c.scrape = 0.0
@@ -932,6 +935,8 @@ func _cycle(k: String, d: int) -> void:
 		"wear":
 			Store.put(k, posmod(int(Store.cfg(k, 1)) + d, 3))
 			_apply_visual_opts()
+		"fight":
+			Store.put(k, posmod(int(Store.cfg(k, 1)) + d, 3))
 		"pace":
 			Store.put(k, posmod(int(Store.cfg(k, 2)) + d, 3))
 		"vol":
@@ -1318,7 +1323,7 @@ func _update_hud() -> void:
 		sub = "%s · %s m · %s" % ["Rennen" if race else "Training", ("%.1f" % track.length).replace(".", ","), cls],
 		lap = "%d/%d" % [mini(player.lap + 1, laps_total), laps_total] if race else str(player.lap),
 		cur = Store.fmt(player.lap_time) if player.cp > 0 else "0.000", last = Store.fmt(player.last_lap), best = Store.fmt(player.best_lap), rec = Store.fmt(Store.record(rec_key)),
-		kmh = int(player.kmh()), gear = "R" if player.vel.dot(f) < -.02 else "D", gas = player.in_throttle, brk = player.in_brake, wear = player.wear_on, fuel = player.fuel, tyre = player.tyre, comp = player.compound,
+		kmh = int(player.kmh()), gear = "R" if player.vel.dot(f) < -.02 else "D", draft = player.draft > .25 and player.speed() > .5, gas = player.in_throttle, brk = player.in_brake, wear = player.wear_on, fuel = player.fuel, tyre = player.tyre, comp = player.compound,
 		s = sec_show, sd = sec_delta}
 	var o := _order()
 	var rows := []

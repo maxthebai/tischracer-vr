@@ -16,6 +16,7 @@ const AI := ["Anfänger", "Normal", "Profi", "Legende"]
 const LAPS := [3, 5, 10, 20]
 const STEER := ["Linker Stick", "Lenkrad (beide Hände)", "Rechte Hand neigen"]
 const WEAR := ["Aus", "Normal", "Schnell"]
+const FIGHT := ["Fair", "Normal", "Aggressiv"]
 const PACE := ["60 %", "80 %", "100 %"]
 const ASSIST := ["Aus", "Leicht", "Stark"]
 
@@ -264,7 +265,7 @@ func _head(t: String) -> void:
 func _opts() -> void:
 	_head("STEUERUNG & OPTIONEN")
 	var on := func(k, d): return "An" if Store.cfg(k, d) else "Aus"
-	_rows([["Lenkung", STEER[int(Store.cfg("steer", 0))], "steer"], ["Fahrhilfe", ASSIST[int(Store.cfg("assist", 1))], "assist"], ["Banden", on.call("barriers", true), "barriers"], ["Ideallinie", on.call("line", false), "line"], ["Vibration", on.call("haptic", true), "haptic"], ["Tempo", PACE[int(Store.cfg("pace", 2))], "pace"], ["Motorsound", "%d %%" % int(Store.cfg("vol", 70)), "vol"]], 34, 180, 1000, 70)
+	_rows([["Lenkung", STEER[int(Store.cfg("steer", 0))], "steer"], ["Fahrhilfe", ASSIST[int(Store.cfg("assist", 1))], "assist"], ["Banden", on.call("barriers", true), "barriers"], ["Ideallinie", on.call("line", false), "line"], ["Vibration", on.call("haptic", true), "haptic"], ["Tempo", PACE[int(Store.cfg("pace", 2))], "pace"], ["Gegner fahren", FIGHT[int(Store.cfg("fight", 1))], "fight"], ["Motorsound", "%d %%" % int(Store.cfg("vol", 70)), "vol"]], 34, 172, 1000, 63)
 	_add(label("Ohne Banden darfst du über Gras und Kies, wirst dort aber deutlich langsamer.", 22, DIM), 34, 690)
 	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
 
@@ -432,7 +433,7 @@ func _legend(x: float, y: float) -> void:
 func _help() -> void:
 	_head("HILFE")
 	_legend(34, 180)
-	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 24), 34, 400)
+	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• Dicht hinter einem Gegner hast du Windschatten und bist auf der Geraden schneller.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 24), 34, 400)
 	_add(label("Inoffizielles Fanprojekt, inspiriert von NanoRacer, Carrera Hybrid, DR!FT und Roll-Rennstrecke. Keine Verbindung zu den Marken.", 19, DIM), 34, 700)
 	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
 

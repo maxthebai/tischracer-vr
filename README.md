@@ -35,6 +35,10 @@ Im Hauptmenü **Eigenbau → Neue Strecke bauen**. Neue Teile kommen hinter das 
 
 Maße: Gerade 25 × 43,3 cm, Standardkurve 60° mit 37,5 cm Radius, weite Kurve 30° mit 112,5 cm Radius. Haarnadel, Steilkurve, Engstelle, Bodenwelle, Rampen, Boxengasse und halbe Gerade sind eigene Interpretationen ohne offizielle Maße.
 
+## Gegner
+
+Fünf Bots mit eigenem Charakter: Kurvenkönig (stark in Kurven), Boxenfuchs (macht kaum Fehler), Driftdachs (weite Linien), Vollgas-Vera (schnell auf Geraden) und Schikanen-Siggi (verteidigt hart). Wie ruppig es zugeht, stellst du unter **Steuerung & Optionen → Gegner fahren** ein. Windschatten gilt für alle, auch für dich.
+
 ## Boxenstopp
 
 Mit **Sprit & Reifen** (Aus, Normal, Schnell) leeren sich Tank und Reifen. In der blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen haben mehr Grip und halten kürzer, harte umgekehrt.
@@ -73,6 +77,7 @@ Godot 4.6.3 mit Android-Export-Vorlagen, dann:
 godot --path . --import
 godot --headless --path . -s tools/sim.gd        # Rundenzeiten aller Strecken prüfen
 godot --path . -s tools/demo.gd -- --out=/tmp/x  # Testbilder ohne Headset
+godot --headless --path . -s tools/aitest.gd     # Verhalten der Gegner messen
 ./tools/xrtest.sh                # Headset-Ablauf mit Monado simulieren
 godot --headless --path . -s tools/updtest.gd    # Updater prüfen
 ```

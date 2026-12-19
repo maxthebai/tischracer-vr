@@ -38,7 +38,7 @@ func _draw() -> void:
 	# Tempo
 	var w: bool = v.get("wear", false)
 	_t(Vector2(520, 262 if w else 300), str(v.kmh), 150 if w else 190, UI.TXT, UI.ital, HORIZONTAL_ALIGNMENT_CENTER, 360)
-	_t(Vector2(520, 294 if w else 344), v.gear + "  ·  KM/H", 22, UI.DIM, null, HORIZONTAL_ALIGNMENT_CENTER, 360)
+	_t(Vector2(520, 294 if w else 344), "WINDSCHATTEN" if v.get("draft", false) else v.gear + "  ·  KM/H", 22, Color(.45, .85, 1) if v.get("draft", false) else UI.DIM, null, HORIZONTAL_ALIGNMENT_CENTER, 360)
 	var y0 := 306.0 if w else 366.0
 	_bar(540, y0, 320, v.gas, Color(.15, .8, .3), 10)
 	_bar(540, y0 + 14, 320, v.brk, UI.RED, 10)

@@ -40,6 +40,9 @@ var part := PackedInt32Array()
 var center := Vector2.ZERO
 var gripf := PackedFloat32Array()
 
+var _room := PackedVector2Array()  # erlaubter Versatz zur Ideallinie (min, max)
+var _llat := PackedFloat32Array()  # Lage der Ideallinie neben der Mittellinie
+
 # Box: i0..i1 Bereich, i Halteplatz, off seitlicher Versatz je Index
 var pit := {}
 
@@ -86,10 +89,18 @@ func setup(track_id: String, rev: bool, with_visuals := true) -> void:
 	for e in [outer, inner]:
 		for i in e.size():
 			_add_seg(e[i], e[(i + 1) % e.size()], -1, 0)
+	if d.has("wl"):
+		wl = PackedFloat32Array(d.wl)
+		wr = PackedFloat32Array(d.wr)
+		if rev:
+			var tmp := _flipf(wl)
+			wl = _flipf(wr)
+			wr = tmp
 	if d.has("pit"):   # vorberechnet (tools/bake_pit.gd)
 		_side_pit((n - int(d.pit[0])) % n if rev else int(d.pit[0]), -d.pit[1] if rev else d.pit[1])
 	else:
 		_find_pit()
+	_rooms()
 	if with_visuals:
 		_build()
 
@@ -149,6 +160,7 @@ func setup_custom(s: String, rev: bool, with_visuals := true, saved_line := [], 
 		_measure()
 		_edges()
 		_find_pit()
+		_rooms()
 	if with_visuals:
 		_build_custom(marked)
 
@@ -165,6 +177,58 @@ func _measure() -> void:
 		ll += line[i].distance_to(line[(i + 1) % n])
 	line_ds = ll / n
 	_curvature()
+
+## Wie weit darf man links/rechts von der Ideallinie fahren?
+func _rooms() -> void:
+	_room.resize(n)
+	_llat.resize(n)
+	_llat.fill(INF)
+	if wl.size() != n:
+		return
+	var m := 0
+	for i in n:
+		m = nearest(line[i], m if i > 0 else 0, 30 if i > 0 else n / 2)
+		var s := side(m)
+		var lat := (line[i] - c[m]).dot(s)
+		_llat[m] = lat
+		var lo := -minf(wl[m], .20) + .030
+		var hi := minf(minf(wr[m], .20), Pieces.HW + .0 if custom else .20) - .030
+		if custom:
+			lo = maxf(lo, -Pieces.HW + .030)
+		_room[i] = Vector2(minf(0.0, lo - lat), maxf(0.0, hi - lat))
+	var last := 0.0
+	for k in 2:
+		for i in n:
+			if _llat[i] == INF:
+				_llat[i] = last
+			last = _llat[i]
+	# glätten, damit niemand an Ecken springt
+	var r2 := _room.duplicate()
+	for i in n:
+		var a := _room[i]
+		for k in range(-5, 6):
+			var q := _room[(i + k + n) % n]
+			a = Vector2(maxf(a.x, q.x), minf(a.y, q.y))
+		r2[i] = a
+	# in engen Kehren Abstand zur inneren Bande halten
+	for i in n:
+		var kp := 0.0
+		for k in range(-9, 8):
+			var q := kappa[(i + k + n) % n]
+			if absf(q) > absf(kp):
+				kp = q
+		var push := .020 * smoothstep(2.2, 5.5, absf(kp))
+		if kp > 0.0:
+			r2[i] = Vector2(minf(r2[i].x, -push), minf(r2[i].y, -push))
+		else:
+			r2[i] = Vector2(maxf(r2[i].x, push), maxf(r2[i].y, push))
+	_room = r2
+
+func line_room(i: int) -> Vector2:
+	return _room[i]
+
+func line_lat(i: int) -> float:
+	return _llat[i]
 
 func side(i: int) -> Vector2:
 	var t := tangent(i)

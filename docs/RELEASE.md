@@ -1,12 +1,10 @@
-**Neu in 1.1.0**
+**Neu in 1.2.0**
 
-- **Streckenbaukasten:** Eigene Strecken aus Teilen nach Carrera-Hybrid-Maßen bauen. 16 Bausteine, automatisches Schließen, Vorlagen, eigene Namen.
-- **Brücken, Steilkurven, Bodenwellen:** Überführungen mit echter Höhe, sogar ein Achter geht.
-- **Boxengasse:** Sprit und Reifen nutzen sich ab. In der blauen Box anhalten, bis „Fertig“ erscheint. Die KI-Fahrer stoppen auch.
-- **Reifen Weich, Mittel, Hart** und Tempo 60, 80 oder 100 %.
-- **Plan auf Boden oder Tisch:** 3-Punkt-Messung mit dem Controller, Hilfsraster und Höhe in Millimetern.
-- **Updates in der App:** Neue Versionen direkt in der Brille laden und installieren.
+- **Gegner kämpfen jetzt:** Sie greifen innen und außen an, fahren nebeneinander durch Kurven, machen die Tür zu und leisten sich auch mal einen Fahrfehler. Jeder Bot hat einen eigenen Charakter.
+- **Gegner fahren: Fair, Normal oder Aggressiv** (unter Steuerung & Optionen).
+- **Windschatten:** Dicht hinter einem anderen Auto bist du auf der Geraden schneller.
+- **Boxenstopp repariert:** Bots verfehlen die Box nicht mehr, rangieren nicht rückwärts und bleiben nicht auf der Strecke stehen.
 
-Bestzeiten und Einstellungen bleiben beim Update erhalten.
+Bestzeiten, eigene Strecken und Einstellungen bleiben beim Update erhalten.
 
 Inoffizielles Fanprojekt, keine Verbindung zu NanoRacer, Carrera, Sturmkind oder Roll-Rennstrecke.

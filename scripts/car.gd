@@ -66,7 +66,7 @@ var use_per_m := 0.0     # Verbrauch je Meter (Tankfüllung = 1)
 var boost := 1.0         # Tempo-Einstellung
 var in_box := false      # wird gerade abgefertigt
 var stops := 0
-var pit_mode := 0        # KI: 0 fährt, 1 will rein, 2 fährt raus
+var pit_mode := 0        # KI: 0 fährt, 1 will rein oder steht, 2 fährt raus
 var box_slot := 0
 
 func init(t: Track, c: String) -> void:
@@ -87,6 +87,10 @@ func place(slot: int) -> void:
 	tyre = 1.0
 	stops = 0
 	pit_mode = 0
+	rail = false
+	draft = 0.0
+	offset = 0.0
+	want_off = 0.0
 	in_box = false
 
 func set_at(at: Vector2, h: float, i: int) -> void:
@@ -118,6 +122,10 @@ func progress() -> float:
 	return lap * track.length + i * track.ds
 
 func step(dt: float) -> void:
+	if rail:
+		_rail_step(dt)
+		_strategy(dt)
+		return
 	var f := Vector2.from_angle(heading)
 	var r := Vector2(-f.y, f.x)
 	var vf := vel.dot(f)
@@ -130,7 +138,7 @@ func step(dt: float) -> void:
 	var g0 := track.ground(pos, idx)
 	grad = g0[1]
 	var acc := 0.0
-	var vmax: float = p[0] * boost * (1.0 if surf == 1.0 else .42)
+	var vmax: float = p[0] * boost * (1.0 + .07 * draft) * (1.0 if surf == 1.0 else .42)
 	if wear_on and fuel <= 0.0:
 		vmax *= .38
 	if track.in_lane(pos, idx):
@@ -143,7 +151,7 @@ func step(dt: float) -> void:
 		if vf < -0.03:
 			acc = p[2] * in_throttle
 		else:
-			acc = p[1] * in_throttle * (1.0 - clampf(vf / (vmax * maxf(in_throttle, .25)), 0, 3) ** 2)
+			acc = p[1] * (1.0 + .12 * draft) * in_throttle * (1.0 - clampf(vf / (vmax * maxf(in_throttle, .25)), 0, 3) ** 2)
 	if in_brake > 0.01:
 		if vf > 0.03:
 			acc -= p[2] * in_brake * surf
@@ -206,11 +214,13 @@ func _strategy(dt: float) -> void:
 	if not wear_on:
 		in_box = false
 		return
+	if rail:
+		return
 	var v := vel.length()
 	fuel = maxf(0.0, fuel - v * dt * use_per_m * (.35 + .75 * in_throttle))
 	tyre = maxf(0.0, tyre - v * dt * use_per_m * .92 * TYRES[compound][1] * (.75 + slip * 2.2))
 	var was := in_box
-	if track.in_pit(pos, idx, (3.2 if pit_t > 5.0 else 1.6) if pit_mode == 1 else 1.0) and not finished:
+	if track.in_pit(pos, idx, 1.0) and not finished:
 		if v < .06:
 			in_box = true
 			fuel = minf(1.0, fuel + dt / 2.8)
@@ -246,6 +256,8 @@ func _walls(f: Vector2) -> void:
 		scrape = maxf(scrape, speed())
 
 static func collide(a: Car, b: Car) -> void:
+	if a.rail and b.rail:
+		return
 	if a.pos.distance_squared_to(b.pos) > .0121 or absf(a.y - b.y) > .03:
 		return
 	var fa := Vector2.from_angle(a.heading)
@@ -257,13 +269,21 @@ static func collide(a: Car, b: Car) -> void:
 			if l < R * 2.0 and l > .00001:
 				var nn := d / l
 				var push := nn * (R * 2.0 - l) * .5
-				a.pos += push
-				b.pos -= push
+				if a.rail:       # Autos in der Box lassen sich nicht wegschieben
+					push *= 2.0
+				elif b.rail:
+					push *= 2.0
+				if not a.rail:
+					a.pos += push
+				if not b.rail:
+					b.pos -= push
 				var vn := (a.vel - b.vel).dot(nn)
 				if vn < 0:
 					var j := nn * vn * .62
-					a.vel -= j
-					b.vel += j
+					if not a.rail:
+						a.vel -= j
+					if not b.rail:
+						b.vel += j
 					a.impact = maxf(a.impact, -vn * .6)
 					b.impact = maxf(b.impact, -vn * .6)
 					a.yaw += fa.rotated(PI / 2).dot(nn) * signf(sa) * -vn * 4.0
@@ -300,78 +320,193 @@ func track_progress(dt: float) -> bool:
 				sectors[1] = lap_time - sectors[0]
 	return done
 
-func drive_ai(cars: Array, dt: float) -> void:
-	var v := speed()
+# ---------------------------------------------------------------- Gegner-KI
+
+# Charakter: Angriffslust, Lieblingslinie (seitlich), Kurventempo, Geradentempo, Fehlerquote
+const TRAITS := [
+	[.75, .000, 1.015, .990, .6],    # Kurvenkönig: stark in der Kurve
+	[.55, -.018, 1.000, 1.000, .3],  # Boxenfuchs: macht kaum Fehler
+	[.85, .026, 1.010, .985, 1.4],   # Driftdachs: fährt weite Bögen, rutscht auch mal raus
+	[1.10, -.008, .985, 1.030, 1.1], # Vollgas-Vera: schnell auf der Geraden, bremst spät
+	[1.25, .012, 1.000, 1.000, .9],  # Schikanen-Siggi: macht die Tür zu
+]
+const OFFS := [-.105, -.07, -.035, 0.0, .035, .07, .105]
+var aggro := .7
+var bias := 0.0
+var t_corner := 1.0
+var t_top := 1.0
+var t_err := .5
+var seed_t := 0.0
+var think := 0.0
+var want_off := 0.0
+var err_t := 0.0
+var err_dir := 0.0
+var li := 0              # Index auf der Ideallinie
+var loff := 0.0          # seitlicher Abstand zur Ideallinie
+var draft := 0.0         # Windschatten 0..1
+var attacking := false
+
+func ai_setup(k: int, fight := 1) -> void:
+	var t: Array = TRAITS[k % TRAITS.size()]
+	aggro = t[0] * [.45, 1.0, 1.35][fight]
+	bias = t[1]
+	t_corner = t[2]
+	t_top = t[3]
+	t_err = t[4] * [.6, 1.0, 1.2][fight]
+	seed_t = k * 7.3 + randf() * 5.0
+
+## Einmal je Bild für alle: Lage zur Ideallinie und Windschatten.
+static func sense(cars: Array) -> void:
+	for c: Car in cars:
+		c.li = c._line_index()
+		var n := c.track.n
+		var t := (c.track.line[(c.li + 1) % n] - c.track.line[c.li]).normalized()
+		c.loff = (c.pos - c.track.line[c.li]).dot(Vector2(-t.y, t.x))
+	for c: Car in cars:
+		var d := 0.0
+		for o: Car in cars:
+			if o == c or o.rail or absf(o.y - c.y) > .03:
+				continue
+			var gap := c.gap_to(o)
+			if gap > .08 and gap < .60 and absf(o.loff - c.loff) < .055 and o.speed() > .5:
+				d = maxf(d, 1.0 - (gap - .08) / .52)
+		c.draft = move_toward(c.draft, d, .02)
+
+## Abstand zu einem anderen Auto entlang der Strecke (positiv = vor mir)
+func gap_to(o: Car) -> float:
 	var n := track.n
-	var look := int((.09 + v * .13) / track.ds)
-	var f := Vector2.from_angle(heading)
-	var r := Vector2(-f.y, f.x)
-	# liegt ein KI-Auto fest, wird es wie von Hand zurück auf die Bahn gesetzt
-	idle = idle + dt if v < .06 and not in_box and pit_mode != 1 else 0.0
-	# zappelt an einer Stelle: kein Fortschritt in 6 Sekunden
-	crawl += dt
-	if crawl > 6.0:
-		crawl = 0.0
-		if absf(progress() - crawl_at) < .35 and not in_box and pit_mode == 0:
-			idle = 9.0
-		crawl_at = progress()
-	if idle > 3.0:
-		idle = 0.0
-		pit_mode = 0
-		for k in 12:
-			var q := (idx + k * 4) % n
-			if cars.all(func(o): return o == self or o.pos.distance_to(track.c[q]) > .12):
-				idx = q
-				break
-		reset_on_track()
-	var i0 := _line_index()
-	var want_off := 0.0
-	var cap := 99.0
+	return float(posmod(o.li - li + n / 2, n) - n / 2) * track.line_ds
+
+func _plan_line(cars: Array) -> void:
+	var n := track.n
+	var ki := (li + int(.45 / track.line_ds)) % n
+	var bend := track.kappa[ki]
+	var v := speed()
+	var best := INF
+	var pick := want_off
+	attacking = false
+	var near := []
 	for o: Car in cars:
 		if o == self or absf(o.y - y) > .03:
 			continue
-		var d := o.pos - pos
-		var ahead := d.dot(f)
-		var side := d.dot(r)
-		if ahead > 0.0 and ahead < .30 and absf(side) < .07:
-			want_off = -.065 if side > 0 else .065
-			if ahead < .13 and absf(side) < .045:
-				cap = minf(cap, o.speed() + .05)
-	offset = lerpf(offset, want_off, 1.0 - exp(-3.0 * dt))
-	var i := (i0 + look) % n
+		var g := gap_to(o)
+		if g > -.45 and g < .65:
+			near.append([o, g])
+			if g > .05 and g < .40 and not o.rail:
+				attacking = true
+	for k in OFFS.size():
+		var off: float = OFFS[k]
+		var lim := track.line_room(ki)
+		var here := track.line_room(li)
+		off = clampf(off, maxf(lim.x, here.x), minf(lim.y, here.y))
+		var cost := absf(off - bias) * (6.0 if not attacking else 3.2) + absf(off - want_off) * 2.0
+		for q in near:
+			var o: Car = q[0]
+			var g: float = q[1]
+			var dl := absf(off - o.loff)
+			if g > .07:          # vor mir: Lücke suchen
+				var close := 1.0 - g / .65
+				var faster := clampf((v - o.speed()) * 2.5 + .55, .15, 1.6)
+				if o.rail:       # steht in der Box: klar daran vorbei
+					if dl < .066:
+						cost += 4.0 * close
+				elif dl < .056:
+					cost += (1.0 - dl / .056 * .5) * close * close * 3.2 * faster * (.5 + aggro * .6)
+			elif g > -.09:       # nebeneinander: Platz lassen, harte Typen weniger
+				var room := lerpf(.058, .045, clampf(aggro - .4, 0, 1))
+				if dl < room:
+					cost += 3.5 * (1.0 - dl / room * .6)
+				if signf(off - o.loff) != signf(loff - o.loff) and absf(loff - o.loff) > .02:
+					cost += 5.0   # nicht durch den anderen hindurch
+			else:                # hinter mir: Tür zumachen
+				var threat := clampf((o.speed() - v) * 2.0 + .55, 0, 1) * (1.0 - absf(g) / .45)
+				cost += minf(dl, .09) * threat * maxf(0.0, aggro - .45) * 9.0
+		if attacking and absf(bend) > 1.2:   # innen angreifen
+			cost -= signf(bend) * off * 2.4 * aggro
+		if cost < best:
+			best = cost
+			pick = off
+	want_off = pick
+
+func drive_ai(cars: Array, dt: float) -> void:
+	if rail:
+		return
+	var v := speed()
+	var n := track.n
+	var f := Vector2.from_angle(heading)
+	# liegt ein Auto fest oder zappelt an einer Stelle: zurück auf die Bahn setzen
+	idle = idle + dt if v < .06 else 0.0
+	crawl += dt
+	if crawl > 4.0:
+		crawl = 0.0
+		if absf(progress() - crawl_at) < .35:
+			idle = 9.0
+		crawl_at = progress()
+	if idle > 1.6:
+		idle = 0.0
+		for k in 14:
+			var q := (idx + k * 4) % n
+			if cars.all(func(o): return o == self or o.pos.distance_to(track.c[q]) > .10):
+				idx = q
+				break
+		reset_on_track()
+		return
+	li = _line_index()
+	seed_t += dt
+	think -= dt
+	if think <= 0.0:
+		think = .09
+		_plan_line(cars)
+	# kleine Fahrfehler: verbremst oder zu weit nach außen
+	err_t -= dt
+	if err_t < -1.0 and randf() < dt * .045 * t_err:
+		err_t = randf_range(.35, .8)
+		err_dir = [-1.0, 1.0].pick_random()
+	var erring := err_t > 0.0
+	var goal := want_off + (err_dir * .05 if erring else 0.0)
+	var room := track.line_room(li)
+	goal = clampf(goal, room.x, room.y)
+	offset = move_toward(offset, goal, dt * (.20 + .14 * aggro))
+	var look := int((.09 + v * .13) / track.ds)
+	var i := (li + look) % n
 	var t := (track.line[(i + 1) % n] - track.line[i]).normalized()
-	var target := track.line[i] + Vector2(-t.y, t.x) * offset
-	if offset != 0.0 and not track.on_asphalt(target + Vector2(-t.y, t.x) * signf(offset) * .03, i):
-		target = track.line[i]
-	var vpit := 99.0
-	if wear_on:
-		var pp := _pit_plan(v, i, target, cars, dt)
-		target = pp[0]
-		vpit = pp[1]
+	var rm := track.line_room(i)
+	var target := track.line[i] + Vector2(-t.y, t.x) * clampf(offset, rm.x, rm.y)
 	var to := target - pos
-	var ang := f.angle_to(to)
-	in_steer = clampf(atan2(2.0 * L * sin(ang), maxf(to.length(), .05)) / p[4] * 1.25, -1, 1)
-	var vt := minf(profile[(i0 + int(.05 * v / track.ds) + 1) % n] * skill * boost * _tyre_pace(), minf(cap, vpit))
+	in_steer = clampf(atan2(2.0 * L * sin(f.angle_to(to)), maxf(to.length(), .05)) / p[4] * 1.25, -1, 1)
+	# Tempo: Tagesform, Charakter, engere oder weitere Linie, Windschatten
+	var at := (li + int(.05 * v / track.ds) + 1) % n
+	var kp := track.kappa[at]
+	var form := 1.0 + .030 * sin(seed_t * .37) + .022 * sin(seed_t * .91 + 1.7)
+	var straight := clampf(1.0 - absf(kp) / 2.0, 0, 1)
+	var vt := profile[at] * skill * boost * _tyre_pace() * form * lerpf(t_corner, t_top, straight)
+	vt *= sqrt(clampf(1.0 - kp * offset, .80, 1.12)) * (1.0 + .07 * draft * straight)
+	if attacking:
+		vt *= 1.0 + .055 * aggro
+	if erring:
+		vt *= 1.10
+	for o: Car in cars:      # nicht stumpf auffahren, aber Druck machen
+		if o == self or absf(o.y - y) > .03:
+			continue
+		var g := gap_to(o)
+		if g > .04 and g < .155 and absf(o.loff - loff) < .040:
+			vt = minf(vt, o.speed() + (.04 + .12 * aggro) * clampf((g - .07) / .06, -.5, 1.0))
+	if wear_on:
+		vt = minf(vt, _pit_plan(cars))
+		if rail:
+			return
 	in_throttle = clampf((vt - v) * 9.0 + .25, 0, 1) if vt > v - .04 else 0.0
 	in_brake = clampf((v - vt - .03) * 7.0, 0, 1)
-	if vpit <= 0.0:
-		in_throttle = 0.0
-		in_brake = 1.0 if vel.dot(f) > .02 else 0.0
-		stuck = 0.0
-		return
-	# festgefahren?
 	if v < .05 and in_throttle > .3:
 		stuck += dt
 	else:
 		stuck = maxf(0, stuck - dt * .5)
-	if stuck > .7:
+	if stuck > .5:           # kurz zurücksetzen, sonst hilft gleich der Griff von oben
 		in_throttle = 0
 		in_brake = 1
 		in_steer = -in_steer
-		if stuck > 1.5:
+		if stuck > .9:
 			stuck = 0
-	elif vel.dot(f) < -.03 and stuck > 0:
-		in_steer = -in_steer
 
 func _tyre_pace() -> float:
 	return sqrt(.64 + .36 * smoothstep(0.0, .55, tyre)) * (1.0 if fuel > 0.0 else .4) if wear_on else 1.0
@@ -382,73 +517,139 @@ func laps_left() -> float:
 	return minf(fuel / maxf(.0001, per * .86), maxf(0.0, tyre - .18) / maxf(.0001, per * .80 * TYRES[compound][1]))
 
 var laps_goal := 99
-var pit_wait := 0.0
 var plan := 0            # KI: stoppt früher oder später als die anderen
 var idle := 0.0
-var pit_t := 0.0
 var crawl := 0.0
 var crawl_at := 0.0
-## KI-Boxenstopp: [Zielpunkt, Tempo]
-func _pit_plan(v: float, i: int, target: Vector2, cars: Array, dt: float) -> Array:
+
+# In der Box fährt die KI auf einer festen Spur: kein Verfehlen, kein Rangieren.
+var rail := false
+var rs := 0.0            # Weg seit Boxeneinfahrt in Indexschritten
+var rv := 0.0
+var r_lat0 := 0.0
+var r_rs0 := 0.0
+var r_wait := 0.0
+var r_cars: Array = []
+
+func _slot_rs(k: int) -> float:
+	var pit := track.pit
+	return posmod(int(pit.i) - int(pit.i0), track.n) + (float(k) - 1.0) * float(pit.half) * .62 / track.ds
+
+## Entscheidet über Stopps und liefert das erlaubte Tempo bis zur Einfahrt.
+func _pit_plan(cars: Array) -> float:
 	if track.pit.is_empty():
-		return [target, 99.0]
+		return 99.0
 	var n := track.n
 	var pit := track.pit
-	if pit_mode > 0:
-		i = (idx + maxi(6, int((.10 + v * .12) / track.ds))) % n
-		target = track.c[i]
-	var ahead: int = posmod(int(pit.i) - idx, n)
+	var entry := posmod(int(pit.i0) - idx, n)
 	if pit_mode == 0:
-		var need := minf(laps_goal - lap, 99.0)
-		if not finished and cp > 0 and laps_left() < minf(1.15 + plan * .85, need) and ahead > int(1.0 / track.ds) and ahead < int(1.9 / track.ds):
-			# von vorn nach hinten belegen; ist alles voll, eine Runde warten
-			var slot := 2
-			for o: Car in cars:
-				if o == self:
-					continue
-				if o.pit_mode > 0:
-					slot = mini(slot, o.box_slot - 1)
-				elif track.in_pit(o.pos, o.idx) and o.speed() < .1:
-					var k := roundi((o.pos - track.c[pit.i]).dot(track.tangent(pit.i)) / (float(pit.half) * .62)) + 1
-					slot = mini(slot, k - 1)
-			if slot >= (0 if laps_left() < 1.15 else 2):
-				box_slot = slot
-				pit_wait = 0.0
-				pit_t = 0.0
-				pit_mode = 1
-		return [target, 99.0]
-	if not in_box:
-		pit_t += dt
-	if pit_t > 14.0:
+		if finished or cp == 0 or laps_left() >= minf(1.2 + (plan * .6 if stops == 0 else 0.0), laps_goal - lap):
+			return 99.0
+		if entry > int(1.3 / track.ds) or entry < int(.30 / track.ds):
+			return 99.0
+		# von vorn nach hinten belegen; kommt man an keinen Platz, eine Runde später
+		var slot := 2
+		for o: Car in cars:
+			if o == self:
+				continue
+			if o.pit_mode > 0:
+				slot = mini(slot, o.box_slot - 1)
+			elif track.in_pit(o.pos, o.idx, 1.25) and o.speed() < .25:
+				var along := (o.pos - track.c[pit.i]).dot(track.tangent(pit.i))
+				slot = mini(slot, floori(along / (float(pit.half) * .62) + 1.0 - .55))
+		if slot < 0:
+			return 99.0
+		box_slot = slot
+		pit_mode = 1
+		return 99.0
+	var rel := posmod(idx - int(pit.i0), n)
+	if rel < int(_slot_rs(box_slot)) - int(.12 / track.ds):
+		rail = true
+		rs = rel
+		r_rs0 = rs
+		r_lat0 = (pos - track.c[idx]).dot(track.side(idx))
+		rv = speed()
+		r_wait = 0.0
+		return 99.0
+	if entry > int(1.6 / track.ds):
 		pit_mode = 0
+		return 99.0
+	return sqrt(.80 * .80 + 2.0 * p[2] * .35 * entry * track.ds)
+
+func _rail_point(x: float) -> Vector2:
+	var n := track.n
+	var pit := track.pit
+	var a := floori(x)
+	var fr := x - a
+	var i := (int(pit.i0) + a) % n
+	var j := (i + 1) % n
+	var lat: float = lerpf(pit.off.get(i, 0.0), pit.off.get(j, 0.0), fr)
+	lat = lerpf(r_lat0, lat, smoothstep(0.0, 1.0, (x - r_rs0) * track.ds / .30))
+	if pit_mode == 2:
+		var from := _slot_rs(box_slot) + .20 / track.ds
+		lat = lerpf(lat, track.line_lat(i) + bias, smoothstep(from, float(pit.len) - 1.0, x))
+	return track.c[i].lerp(track.c[j], fr) + track.side(i).slerp(track.side(j), fr) * lat
+
+func _rail_step(dt: float) -> void:
+	var f := Vector2.from_angle(heading)
+	var goal := .78
+	var stop := _slot_rs(box_slot)
+	if track.in_lane(pos, idx) or pit_mode == 1 and (stop - rs) * track.ds < .30:
+		goal = .46
 	if pit_mode == 1:
-		var t := track.tangent(pit.i)
-		var stop: Vector2 = track.c[pit.i] + t * (float(box_slot) - 1.0) * float(pit.half) * .62
-		var dist := (stop - pos).dot(t) if ahead < n / 2 or ahead > n - 30 else 0.0
-		if ahead > int(.9 / track.ds) and ahead < n - 60:
-			dist = ahead * track.ds
-		if v < .05 and not in_box:
-			pit_wait += dt
-			if pit_wait > 7.0:
+		var d := (stop - rs) * track.ds
+		goal = minf(goal, sqrt(2.0 * 1.0 * maxf(0.0, d)))
+		if d < .004:
+			goal = 0.0
+			rv = 0.0
+			in_box = true
+			fuel = minf(1.0, fuel + dt / 2.8)
+			tyre = minf(1.0, tyre + dt / 2.4)
+			if fuel >= 1.0 and tyre >= 1.0:
+				stops += 1
 				pit_mode = 2
-		if in_box:
-			if fuel >= .995 and tyre >= .995:
-				pit_mode = 2
-				pit_t = 5.0
-			return [target, 0.0]
-		if ahead > 60 and ahead < n - 60 and ahead > int(2.2 / track.ds):
-			pit_mode = 0    # verpasst
-		var vt := sqrt(2.0 * p[2] * .30 * maxf(0.0, dist - .012)) if dist > .012 else 0.0
-		var j := i
-		if pit.off.has(j):
-			target = track.c[j] + track.side(j) * float(pit.off[j])
-		return [target, minf(vt, 1.1) if vt > .05 else 0.0]
-	# Ausfahrt
-	if pit.off.has(i):
-		target = track.c[i] + track.side(i) * float(pit.off[i])
-	if not pit.off.has(idx) or ahead < n / 2 and ahead > 40:
+				in_box = false
+				r_wait = 0.0
+	elif r_wait < 1.4:       # beim Losfahren kurz auf den Verkehr achten
+		r_wait += dt
+		for o: Car in r_cars:
+			if o != self and not o.rail and o.speed() > .3:
+				var g := gap_to(o)
+				if g < -.02 and g > -.55 and absf(rs - stop) < 3.0:
+					goal = 0.0
+	for o: Car in r_cars:    # steht jemand in der Spur, dahinter warten
+		if o != self and (o.pos - pos).dot(f) > 0.0 and o.pos.distance_to(pos) < .125 and absf((o.pos - pos).dot(Vector2(-f.y, f.x))) < .042:
+			goal = minf(goal, 0.0 if o.pos.distance_to(pos) < .112 else o.speed())
+			r_block += dt
+	rv = move_toward(rv, goal, dt * (2.4 if goal < rv else p[1]))
+	rs += rv * dt / track.ds
+	var a := _rail_point(rs)
+	var b := _rail_point(rs + 1.5)
+	var h := (b - a).angle()
+	var dh := angle_difference(heading, h)
+	heading = wrapf(heading + clampf(dh, -dt * 7.0, dt * 7.0), -PI, PI)
+	steer = clampf(dh * 3.0, -1, 1)
+	in_throttle = .5 if rv > .05 and goal >= rv else 0.0
+	in_brake = 0.0 if goal >= rv else .5
+	vel = (a - pos) / dt if pos.distance_to(a) < .03 else (b - a).normalized() * rv
+	pos = a
+	yaw = 0.0
+	slip = 0.0
+	grad = track.ground(pos, idx)[1]
+	if pit_mode == 2 and rs >= float(track.pit.len) - 3.0 or r_block > 6.0:
+		rail = false
 		pit_mode = 0
-	return [target, .62]
+		in_box = false
+		r_block = 0.0
+		vel = Vector2.from_angle(heading) * rv
+		_li = -1
+		li = _line_index()
+		offset = loff
+		crawl = 0.0
+		crawl_at = progress()
+		idle = 0.0
+
+var r_block := 0.0
 
 var _li := -1
 func _line_index() -> int:
