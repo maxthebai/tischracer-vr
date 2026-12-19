@@ -68,6 +68,40 @@ var in_box := false      # wird gerade abgefertigt
 var stops := 0
 var pit_mode := 0        # KI: 0 fährt, 1 will rein oder steht, 2 fährt raus
 var box_slot := 0
+var kerb := false        # fährt über den Curb der Schikane
+
+# Tuning: fünf Regler von -3 bis +3, jeder Vorteil kostet etwas
+const TUNE := [
+	{n = "Getriebe", a = "Beschleunigung", b = "Endtempo"},
+	{n = "Flügel", a = "Wenig Abtrieb", b = "Viel Abtrieb"},
+	{n = "Bremsen", a = "Sanft und stabil", b = "Hart und nervös"},
+	{n = "Lenkung", a = "Ruhig", b = "Direkt"},
+	{n = "Motor", a = "Sparsam", b = "Volle Leistung"},
+]
+var thirst := 1.0        # Verbrauch durch Motoreinstellung
+
+static func tuned(base: Array, t: Array) -> Array:
+	var q := base.duplicate()
+	if t.size() < 5:
+		return q + [1.0]
+	var g: float = clampf(t[0], -3, 3)
+	var w: float = clampf(t[1], -3, 3)
+	var b: float = clampf(t[2], -3, 3)
+	var l: float = clampf(t[3], -3, 3)
+	var m: float = clampf(t[4], -3, 3)
+	q[0] *= 1.0 + .024 * g - .013 * w + .003 * m
+	q[1] *= 1.0 - .034 * g + .018 * m
+	q[2] *= 1.0 + .045 * b + .010 * w
+	q[3] *= 1.0 + .014 * w - .009 * b - .008 * m
+	q[4] *= 1.0 + .060 * l
+	q[5] = clampf(q[5] + .035 * b + .030 * l, .05, .95)
+	return q + [1.0 + .070 * m]
+
+func tune(t: Array) -> void:
+	var q := tuned(PHYS[cls], t)
+	thirst = q.pop_back()
+	p = PackedFloat32Array(q)
+	profile = track.speed_profile(p[0], p[3] * .86, p[2] * .72, p[1] * .95)
 
 func init(t: Track, c: String) -> void:
 	track = t
@@ -164,6 +198,10 @@ func step(dt: float) -> void:
 	vf += acc * dt
 	# Gieren: Vorderachse kann nur begrenzt führen
 	var grip: float = p[3] * surf * TYRES[compound][0] * (track.gripf[idx] if track.custom else 1.0)
+	kerb = track.custom and not air and track.on_kerb(pos, idx)
+	if kerb:                 # Curbs sind rutschig und rütteln
+		grip *= .70
+		yaw += sin(total_time * 95.0) * .10 * clampf(absf(vf), 0, 1)
 	if wear_on:
 		grip *= .64 + .36 * smoothstep(0.0, .55, tyre)
 	if air:
@@ -217,7 +255,7 @@ func _strategy(dt: float) -> void:
 	if rail:
 		return
 	var v := vel.length()
-	fuel = maxf(0.0, fuel - v * dt * use_per_m * (.35 + .75 * in_throttle))
+	fuel = maxf(0.0, fuel - v * dt * use_per_m * thirst * (.35 + .75 * in_throttle))
 	tyre = maxf(0.0, tyre - v * dt * use_per_m * .92 * TYRES[compound][1] * (.75 + slip * 2.2))
 	var was := in_box
 	if track.in_pit(pos, idx, 1.0) and not finished:

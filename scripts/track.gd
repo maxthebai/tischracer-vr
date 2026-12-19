@@ -1,7 +1,7 @@
 class_name Track extends Node3D
 ## Eine Strecke in Brett-Koordinaten (Meter, x rechts, z zum Spieler).
 
-const IDS := ["heckenhoim", "strandvoort", "carlo", "downunder", "hymat", "cerbelona", "eifelcombo", "twin"]
+const IDS := ["tannengrund", "hafenring", "duenenlauf", "frostbogen", "vulkania", "albtraum", "viadukt", "steilwand"]
 const CELL := 0.1
 
 var id := ""
@@ -46,6 +46,11 @@ var _llat := PackedFloat32Array()  # Lage der Ideallinie neben der Mittellinie
 # Box: i0..i1 Bereich, i Halteplatz, off seitlicher Versatz je Index
 var pit := {}
 var lanes: Array = []
+var _kerb := PackedInt32Array()
+
+## Unbekannte IDs (z. B. aus alten Spielständen) landen auf der ersten Strecke.
+static func valid(track_id: String) -> String:
+	return track_id if track_id in IDS or Store.data.get("own", {}).has(track_id) else IDS[0]
 
 static func read(track_id: String) -> Dictionary:
 	return JSON.parse_string(FileAccess.get_file_as_string("res://tracks/%s.json" % track_id))
@@ -75,6 +80,10 @@ func setup(track_id: String, rev: bool, with_visuals := true) -> void:
 	reverse = rev
 	var d := read(track_id)
 	title = d.name
+	if d.has("seq"):      # feste Strecke aus Baukastenteilen
+		setup_custom(d.seq, rev, with_visuals, d.get("line", []))
+		maker = d.maker
+		return
 	maker = d.maker
 	size = Vector2(d.w, d.h)
 	length = d.length
@@ -161,6 +170,7 @@ func setup_custom(s: String, rev: bool, with_visuals := true, saved_line := [], 
 	gripf.resize(n)
 	for i in n:
 		gripf[i] = 1.0 + 1.1 * absf(tan(bank[i]))
+	_find_kerbs()
 	if closed and marked.is_empty():
 		if saved_line.size() == n:
 			line = PackedVector2Array()
@@ -204,9 +214,12 @@ func _rooms() -> void:
 		var lat := (line[i] - c[m]).dot(s)
 		_llat[m] = lat
 		var lo := -minf(wl[m], .20) + .030
-		var hi := minf(minf(wr[m], .20), Pieces.HW + .0 if custom else .20) - .030
+		var hi := minf(road_r(m), .23) - .030
 		if custom:
-			lo = maxf(lo, -Pieces.HW + .030)
+			lo = -minf(road_l(m), .23) + .030
+			if kerb_at(m) != 0:        # Bots bleiben neben den Curbs
+				lo = maxf(lo, -Pieces.HW + .042)
+				hi = minf(hi, Pieces.HW - .042)
 		_room[i] = Vector2(minf(0.0, lo - lat), maxf(0.0, hi - lat))
 	var last := 0.0
 	for k in 2:
@@ -235,6 +248,30 @@ func _rooms() -> void:
 		else:
 			r2[i] = Vector2(maxf(r2[i].x, push), maxf(r2[i].y, push))
 	_room = r2
+
+## Fahrbahnbreite ohne Boxengasse
+func road_l(i: int) -> float:
+	return minf(wl[i], Pieces.HW) if custom and seq[part[i]] in ["p", "q", "w"] else wl[i]
+
+func road_r(i: int) -> float:
+	return minf(wr[i], Pieces.HW) if custom and seq[part[i]] in ["P", "Q", "W"] else wr[i]
+
+## Curb in der Schikane: -1 links, 1 rechts, 0 keiner
+func kerb_at(i: int) -> int:
+	return _kerb[i] if custom and _kerb.size() == n else 0
+
+func on_kerb(p: Vector2, i: int) -> bool:
+	var k := kerb_at(i)
+	return k != 0 and (p - c[i]).dot(side(i)) * k > Pieces.HW - Pieces.KERB
+
+func _find_kerbs() -> void:
+	_kerb.resize(n)
+	_kerb.fill(0)
+	for i in n:
+		if seq[part[i]] in ["C", "c"]:
+			var a := tangent((i + n - 2) % n).angle_to(tangent((i + 2) % n)) / (4 * ds)
+			if absf(a) > 1.5:
+				_kerb[i] = int(signf(a))
 
 func line_room(i: int) -> Vector2:
 	return _room[i]
@@ -271,8 +308,8 @@ func _optimise_line() -> void:
 		for it in (260 if step_ == 6 else 90):
 			for k in m:
 				var bend := p[(k + m - 2) % m] - 4.0 * p[(k + m - 1) % m] + 6.0 * p[k] - 4.0 * p[(k + 1) % m] + p[(k + 2) % m]
-				var lim := minf(minf(wl[ix[k]], wr[ix[k]]), Pieces.HW) - .038
-				o[k] = clampf(o[k] - .11 * bend.dot(nr[k]), -lim, lim)
+				var ins := .050 if kerb_at(ix[k]) != 0 else .038
+				o[k] = clampf(o[k] - .11 * bend.dot(nr[k]), -road_l(ix[k]) + ins, road_r(ix[k]) - ins)
 				p[k] = c[ix[k]] + nr[k] * o[k]
 		for k in m:
 			var a := ix[k]
@@ -812,10 +849,21 @@ func _build_custom(marked: Dictionary) -> void:
 		var bad: bool = marked.has(part[i])
 		var tint := Color(1, .38, .34) if bad and marked[part[i]] == "bad" else (Color(.62, .95, 1.0) if bad else Color.WHITE)
 		# Querschnitt: links -> rechts
-		var li := minf(wl[i], Pieces.HW)
-		var lj := minf(wl[hj], Pieces.HW)
-		var ri := minf(wr[i], Pieces.HW)
-		var rj := minf(wr[hj], Pieces.HW)
+		var li := road_l(i)
+		var lj := road_l(hj)
+		var ri := road_r(i)
+		var rj := road_r(hj)
+		var kb := kerb_at(i)
+		if kb != 0 or kerb_at(hj) != 0:      # breiter rot-weißer Curb, überfahrbar
+			var kd := kb if kb != 0 else kerb_at(hj)
+			var k0 := Pieces.HW - Pieces.KERB if kb != 0 else Pieces.HW - .019
+			var k1 := Pieces.HW - Pieces.KERB if kerb_at(hj) != 0 else Pieces.HW - .019
+			solid.set_color(Color(.86, .06, .05) if (i / 2) % 2 else Color(.95, .95, .95))
+			solid.set_normal(Vector3.UP)
+			var kv := [c[i] + si * kd * k0, cj + sj * kd * k1, cj + sj * kd * (Pieces.HW - .018), c[i] + si * kd * (Pieces.HW - .018)]
+			var kh := [.0006, .0006, .0030, .0030]
+			for q in [0, 1, 2, 0, 2, 3]:
+				solid.add_vertex(_v3(kv[q], h[i] + kh[q]))
 		var xs_i := [-li, -li + .019, 0.0, ri - .019, ri]
 		var xs_j := [-lj, -lj + .019, 0.0, rj - .019, rj]
 		for k in 4:
@@ -856,7 +904,7 @@ func _build_custom(marked: Dictionary) -> void:
 			for q in [0, 1, 2, 0, 2, 3]:
 				solid.add_vertex(u[q])
 		if i == 0 or part[i] != part[i - 1]:
-			_strip(deco, i, -.0012, .0012, -minf(wl[i], Pieces.HW) + .002, minf(wr[i], Pieces.HW) - .002, Color(0, 0, 0, .55))
+			_strip(deco, i, -.0012, .0012, -road_l(i) + .002, road_r(i) - .002, Color(0, 0, 0, .55))
 			if h[i] > .03:
 				for sd: float in [-1.0, 1.0]:
 					_pillar(solid, i, c[i] + si * sd * (HWP), h[i] - th)
@@ -866,6 +914,11 @@ func _build_custom(marked: Dictionary) -> void:
 	for a in 2:
 		for b in 14:
 			_strip(deco, 0, a * sz * .9, (a + 1) * sz * .9, lo + b * sz, lo + (b + 1) * sz, Color(.95, .95, .95) if (a + b) % 2 else Color(.03, .03, .03))
+	for i in n:          # breite Kurve: gestrichelte Trennung zwischen Innen- und Außenlinie
+		if seq[part[i]] in ["V", "v"] and i < last and (i / 3) % 2 == 0:
+			var out := -1.0 if seq[part[i]] == "V" else 1.0
+			if maxf(wl[i], wr[i]) > Pieces.HW + .05:
+				_strip(deco, i, 0.0, ds * 1.2, out * .058 - .0018, out * .058 + .0018, Color(1, .85, .2, .9))
 	if closed and marked.is_empty():
 		for k in 6:
 			var g := grid_slot(k)

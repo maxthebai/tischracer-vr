@@ -30,6 +30,7 @@ func fits(t: Track, i0: int, cnt: int, sg: float, size: String) -> float:
 	return bend
 func _init():
 	for id in Track.IDS:
+		if Track.read(id).has("seq"): continue
 		var p := "res://tracks/%s.json" % id
 		var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(p))
 		for k in ["pit", "pitlane", "wl", "wr"]: d.erase(k)

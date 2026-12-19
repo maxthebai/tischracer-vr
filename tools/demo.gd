@@ -47,7 +47,7 @@ func run():
 	m.upd.version = "1.2.0"; m.upd.state = "found"; m.upd.total = 110876280; m.upd.notes = "Beispieltext"; m.ui.show_page("main"); await shot("3c_menue_update"); m.ui.show_page("update"); await shot("3d_update")
 	m.upd.state = "idle"
 	m.demo["auto"] = "1"
-	# Rennen mit Boxenstopp auf Heckenhoim
+	# Rennen mit Boxenstopp auf der ersten Strecke
 	Store.put("ai", 5); m._start(); m.count_t = 99; await shot("5_los")
 	m.set_process(false)
 	view(Vector3(0,1.5,.60), Vector3(0,.85,-.42), 68); sim(8.0); m._update_hud(); await shot("6_rennen")

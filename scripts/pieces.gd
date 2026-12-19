@@ -1,6 +1,6 @@
 class_name Pieces
-## Baukasten: Teile nach Carrera-Hybrid-Maßen (25 cm breit, Gerade 43,3 cm,
-## Standardkurve 60° R 37,5 cm, weite Kurve 30° R 112,5 cm) plus eigene Ergänzungen.
+## Baukasten: 25 cm breite Fahrbahn, Gerade 43,3 cm, Standardkurve 60° R 37,5 cm,
+## weite Kurve 30° R 112,5 cm, dazu Brücken, Steilkurven, Schikane, breite Kurve und Boxengassen.
 
 const HW := 0.125
 const G := 0.4330127
@@ -14,16 +14,25 @@ const DEF := {
 	"l": {n = "Weite links", r = 1.125, deg = -30.0}, "r": {n = "Weite rechts", r = 1.125, deg = 30.0},
 	"H": {n = "Haarnadel links", r = .1875, deg = -120.0}, "h": {n = "Haarnadel rechts", r = .1875, deg = 120.0},
 	"K": {n = "Steilkurve links", r = .375, deg = -60.0}, "k": {n = "Steilkurve rechts", r = .375, deg = 60.0},
+	"C": {n = "Schikane", len = G * 2, wave = .062}, "c": {n = "Schikane", len = G * 2, wave = -.062},
+	"V": {n = "Breite rechts", r = .375, deg = 120.0}, "v": {n = "Breite links", r = .375, deg = -120.0},
 	"N": {n = "Engstelle", len = G}, "B": {n = "Bodenwelle", len = G},
 	"U": {n = "Auffahrt", len = G}, "D": {n = "Abfahrt", len = G}, "P": {n = "Box klein", len = G * 2}, "Q": {n = "Box mittel", len = G * 3}, "W": {n = "Box groß", len = G * 5},
 	"p": {n = "Box klein", len = G * 2}, "q": {n = "Box mittel", len = G * 3}, "w": {n = "Box groß", len = G * 5},   # links der Strecke
 }
 const TEMPLATES := {
 	"Oval": "SPLLLGGGGLLLG",
-	"Grundset 6,09 m": "SGLLGLRLLRLLGLG",
+	"Kompakt": "SGLLGLRLLRLLGLG",
 	"Achter mit Brücke": "SGLLLLUGDRRRRG",
 	"Berg und Tal": "SPBKKKGNUGDLLLG",
 }
+
+const VOUT := .11            # so viel breiter ist die breite Kurve außen
+const KERB := .048           # Breite der Curbs in der Schikane
+
+## Seitlicher Verlauf der Schikane (0..1 -> -1..1), vorn und hinten gerade
+static func wave(t: float) -> float:
+	return sin(TAU * t) * sin(PI * t) ** 2 / .65
 
 static func path_len(id: String) -> float:
 	var d: Dictionary = DEF[id]
@@ -32,6 +41,10 @@ static func path_len(id: String) -> float:
 ## Endpose eines Teils, relativ zur Startpose
 static func advance(p: Vector2, a: float, id: String, t := 1.0) -> Array:
 	var d: Dictionary = DEF[id]
+	if d.has("wave"):
+		var e := .002
+		var sl: float = (wave(minf(1.0, t + e)) - wave(maxf(0.0, t - e))) * d.wave / ((minf(1.0, t + e) - maxf(0.0, t - e)) * d.len)
+		return [p + Vector2(d.len * t, wave(t) * d.wave).rotated(a), a + (atan(sl) if t < 1.0 else 0.0)]
 	if d.has("len"):
 		return [p + Vector2.from_angle(a) * d.len * t, a]
 	var da := deg_to_rad(d.deg) * t
@@ -79,8 +92,10 @@ static func build(seq: String) -> Dictionary:
 			var out := w
 			if Pit.is_pit(id):
 				out = Pit.profile(id.to_upper(), t * path_len(id), path_len(id), HW).z
-			l.append(out if id in ["p", "q", "w"] else w)
-			r.append(out if id in ["P", "Q", "W"] else w)
+			if id in ["V", "v"]:
+				out = HW + VOUT * smoothstep(0, .34, t) * smoothstep(1, .66, t)
+			l.append(out if id in ["p", "q", "w", "V"] else w)
+			r.append(out if id in ["P", "Q", "W", "v"] else w)
 		var e := advance(p, a, id)
 		p = e[0]
 		a = e[1]

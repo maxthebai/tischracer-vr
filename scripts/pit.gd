@@ -9,6 +9,9 @@ const SIZES := {
 	"W": {n = "Box groß", parts = 5, gap = .200, taper = .64, bay = .115, slots = 5, pitch = .170},
 }
 
+static func flips(ch: String) -> bool:
+	return is_pit(ch) or ch.to_upper() == "C"
+
 static func is_pit(ch: String) -> bool:
 	return SIZES.has(ch.to_upper())
 

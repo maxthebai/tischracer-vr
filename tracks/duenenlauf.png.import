@@ -2,22 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dpaj7go4dcuq8"
-path.s3tc="res://.godot/imported/strandvoort.png-316b07545867a9b8726110b1e6322891.s3tc.ctex"
-path.etc2="res://.godot/imported/strandvoort.png-316b07545867a9b8726110b1e6322891.etc2.ctex"
+uid="uid://bcirsnh70ct0d"
+path="res://.godot/imported/duenenlauf.png-f76bc5a4af208b008b50675b22e86aca.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc", "etc2_astc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
-source_file="res://tracks/strandvoort.png"
-dest_files=["res://.godot/imported/strandvoort.png-316b07545867a9b8726110b1e6322891.s3tc.ctex", "res://.godot/imported/strandvoort.png-316b07545867a9b8726110b1e6322891.etc2.ctex"]
+source_file="res://tracks/duenenlauf.png"
+dest_files=["res://.godot/imported/duenenlauf.png-f76bc5a4af208b008b50675b22e86aca.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -25,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
@@ -39,4 +37,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

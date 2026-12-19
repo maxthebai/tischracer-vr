@@ -85,6 +85,10 @@ var blast := "G"
 var bdel := false
 var bstick := 0.0
 var btpl := -1
+# Einführung: -1 aus, sonst Schritt
+var tut := -1
+var tut_t := 0.0
+var tut_ok := 0.0
 
 func _ready() -> void:
 	Store.load_all()
@@ -92,6 +96,11 @@ func _ready() -> void:
 		if int(Store.cfg("level", 1)) >= 2:
 			Store.put("level", int(Store.cfg("level", 1)) + 1)
 		Store.put("levels", 5)
+	if int(Store.cfg("v", 1)) < 2:        # ab 2.0: neue Strecken, Einführung nur für Neulinge
+		if not Store.data.records.is_empty() or Store.cfg("placed", false):
+			Store.put("intro", true)
+			Store.put("level", int(Store.cfg("level", 1)))
+		Store.put("v", 2)
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		demo[kv[0]] = kv[1] if kv.size() > 1 else "1"
@@ -307,7 +316,7 @@ func _setup_audio() -> void:
 # ---------------------------------------------------------------- Strecke & Autos
 
 func _load_track() -> void:
-	var id: String = Store.cfg("track", "heckenhoim")
+	var id := Track.valid(Store.cfg("track", ""))
 	var rev: bool = Store.cfg("rev", false)
 	if track and track.id == id and track.reverse == rev:
 		return
@@ -363,20 +372,22 @@ func _make_car(cls: String, col: Array, nm: String) -> Car:
 func _start() -> void:
 	_load_track()
 	_clear_cars()
-	race = Store.cfg("race", true)
+	race = Store.cfg("race", true) and tut < 0
 	laps_total = UI.LAPS[int(Store.cfg("laps", 1))]
 	var cls: String = Store.cfg("cls", "GT3")
 	var ci := int(Store.cfg("color", 0))
 	var n_ai := int(Store.cfg("ai", 3)) if race else 0
-	var lvl := int(Store.cfg("level", 1))
+	var base := .60 + .004 * UI.force()
 	for i in n_ai:
 		var c := _make_car(cls, UI.COLORS[(ci + 1 + i) % UI.COLORS.size()], NAMES[i])
-		c.skill = [.66, .79, .845, .90, .985][lvl] - i * .006 + randf_range(-.008, .008)
+		c.skill = base - i * .006 + randf_range(-.008, .008)
 		c.ai_setup(i, int(Store.cfg("fight", 1)))
 		c.place(i)
 	player = _make_car(cls, UI.COLORS[ci], "Du")
 	player.is_player = true
 	player.compound = Store.cfg("tyre", "Mittel")
+	if tut < 0:
+		player.tune(UI.tune_of(cls))
 	box_was = false
 	warned = 0
 	ghost_i = 0
@@ -410,7 +421,8 @@ func _start() -> void:
 	else:
 		state = S.DRIVE
 		hud.lights = -1
-		hud.say("FREIE FAHRT", 1.6)
+		if tut < 0:
+			hud.say("FREIE FAHRT", 1.6)
 
 # ---------------------------------------------------------------- Ablauf
 
@@ -495,10 +507,97 @@ func _drive(delta: float) -> void:
 	if player:
 		_feedback(delta)
 		_box_info()
+		if tut >= 0:
+			_tutor(delta)
 	if end_t > 0.0:
 		end_t += delta
 		if end_t > 4.0:
 			_show_result()
+
+## Einführung: ein Hinweis nach dem anderen, weiter geht es, sobald es klappt.
+func _tutor(delta: float) -> void:
+	tut_t += delta
+	var good := false
+	var txt := ""
+	match tut:
+		0:
+			txt = "RECHTER TRIGGER  GAS"
+			good = player.speed() > .35
+		1:
+			txt = "LINKER STICK  LENKEN" if int(Store.cfg("steer", 0)) == 0 else "HÄNDE NEIGEN  LENKEN"
+			good = absf(player.in_steer) > .4 and player.speed() > .2
+		2:
+			txt = "LINKER TRIGGER  BREMSEN"
+			good = player.in_brake > .5
+		3:
+			txt = "VOR KURVEN  BREMSEN"
+			good = tut_t > 4.0
+		4:
+			txt = "A-TASTE HILFT  BEIM FESTHÄNGEN"
+			good = tut_t > 4.0
+		5:
+			txt = "FAHR EINE  GANZE RUNDE"
+			good = player.lap > 0
+		6:
+			txt = "SUPER!  DU KANNST ES"
+			good = tut_t > 3.0
+	if good:
+		tut_ok += delta
+	if tut_ok > (.5 if tut < 3 else 0.0):
+		tut += 1
+		tut_t = 0.0
+		tut_ok = 0.0
+		if tut == 6:
+			sfx.best.play()
+		else:
+			sfx.light.play()
+		if tut > 6:
+			_tut_end()
+			return
+	if tut == 5 and tut_t > 5.0:     # danach nicht mehr stören
+		return
+	if good and tut < 3:
+		hud.say("GENAU SO!", .2, Color(.3, 1, .45))
+	elif txt != "":
+		hud.say(txt, .2, Color(1, .8, .2) if tut < 6 else Color(.3, 1, .45))
+
+func _tut_end() -> void:
+	tut = -1
+	Store.put("intro", true)
+	Store.save_all()
+	_clear_cars()
+	hud_quad.visible = false
+	state = S.MENU
+	ui.info = "Strecke wählen und STARTEN tippen. Viel Spaß!"
+	_open_menu("main")
+
+## Automatische Stärke: nach jedem Rennen ein Stück zu deinem Tempo hin.
+static func auto_force(now: float, mine: float, theirs: Array) -> float:
+	if mine <= 0.0 or theirs.is_empty():
+		return now
+	var t := theirs.duplicate()
+	t.sort()
+	# Ziel: etwa so schnell wie die Schnellsten im Feld, damit es um den Sieg geht
+	var rival: float = (t[0] + t[mini(1, t.size() - 1)]) * .5
+	var gap := (rival - mine) / mine      # >0: du warst schneller
+	return clampf(now + clampf(gap * 170.0, -9.0, 9.0), 0.0, 100.0)
+
+func _auto_level() -> void:
+	ui.info = ""
+	if not race or int(Store.cfg("level", UI.AUTO)) != UI.AUTO or not player.finished or cars.size() < 2:
+		return
+	var th := []
+	for c in cars:
+		if c != player:
+			th.append(float(c.get_meta("ft")) if c.finished else c.total_time * laps_total * track.length / maxf(1.0, c.progress()))
+	var a := UI.force()
+	var b := auto_force(a, player.get_meta("ft"), th)
+	Store.put("force_auto", b)
+	Store.save_all()
+	if absf(b - a) >= .5:
+		ui.info = "Automatik: Die Gegner fahren nächstes Mal etwas %s (%d %% → %d %%)." % ["schneller" if b > a else "langsamer", roundi(a), roundi(b)]
+	else:
+		ui.info = "Automatik: Die Gegner passen gut zu dir (%d %%)." % roundi(b)
 
 func _box_info() -> void:
 	if not player.wear_on or end_t > 0.0:
@@ -619,6 +718,7 @@ func _show_result() -> void:
 			tot = "+%.1f m" % maxf(0, o[0].progress() - c.progress()) if c.lap >= laps_total - 1 else "+%d Rd." % (laps_total - c.lap)
 		rows.append({me = c == player, v = ["%d." % (i + 1), c.name, tot, Store.fmt(c.best_lap), mini(c.lap, laps_total)]})
 	ui.result_rows = rows
+	_auto_level()
 	ui.result_title = "SIEG!" if o[0] == player else "PLATZ %d" % (o.find(player) + 1)
 	_open_menu("result")
 	state = S.RESULT
@@ -698,6 +798,9 @@ func _feedback(delta: float) -> void:
 		sfx.hit.play()
 		_rumble(clampf(player.impact * 1.4, .2, 1.0), .12)
 		_hap = .12
+	elif _hap <= 0 and player.kerb and player.speed() > .2:
+		_rumble(.45, .05)
+		_hap = .045
 	elif _hap <= 0 and (player.slip > .12 or not player.on_track and player.speed() > .1):
 		_rumble(clampf(player.slip * .8, .08, .35) if player.on_track else .3, .05)
 		_hap = .05
@@ -859,6 +962,29 @@ func _on_action(id: String) -> void:
 			ui.show_page(back_page)
 		"start", "restart":
 			_start()
+		"intro":
+			Store.put("intro", true)
+			if arg == "start":
+				tut = 0
+				tut_t = 0.0
+				tut_ok = 0.0
+				_start()
+			else:
+				ui.show_page("main")
+		"set":
+			var v := float(parts[2])
+			if arg == "force":
+				Store.put("force", v)
+			elif arg.begins_with("tune"):
+				var t := UI.tune_of(Store.cfg("cls", "GT3")).duplicate()
+				t[int(arg.right(1))] = int(v)
+				_put_tune(t)
+			Store.save_all()
+			ui.show_page(ui.page)
+		"preset":
+			_put_tune({"bal": [0, 0, 0, 0, 0], "turn": [-1, 2, 1, 1, 0], "fast": [2, -1, 0, -1, 1], "long": [0, 0, -1, 0, -3]}[arg])
+			Store.save_all()
+			ui.show_page("tune")
 		"resume":
 			ui_quad.visible = false
 			_apply_car_opts()
@@ -868,6 +994,8 @@ func _on_action(id: String) -> void:
 			ui_quad.visible = false
 			state = S.COUNT if hud.lights >= 0 else S.DRIVE
 		"menu":
+			tut = -1
+			ui.info = ""
 			_clear_cars()
 			hud_quad.visible = false
 			state = S.MENU
@@ -903,7 +1031,12 @@ func _on_action(id: String) -> void:
 			ui.info = ""
 			state = state_before_place
 			_place_hud()
-			_open_menu("pause" if state == S.PAUSE else ("build" if state == S.BUILD else "main"))
+			_open_menu("pause" if state == S.PAUSE else ("build" if state == S.BUILD else ("main" if Store.cfg("intro", false) else "intro")))
+
+func _put_tune(t: Array) -> void:
+	var all: Dictionary = Store.cfg("tune", {})
+	all[Store.cfg("cls", "GT3")] = t
+	Store.put("tune", all)
 
 func _apply_car_opts() -> void:
 	_apply_visual_opts()
@@ -928,7 +1061,9 @@ func _cycle(k: String, d: int) -> void:
 		"ai":
 			Store.put(k, posmod(int(Store.cfg(k, 3)) - 1 + d, 5) + 1)
 		"level":
-			Store.put(k, posmod(int(Store.cfg(k, 1)) + d, UI.AI.size()))
+			Store.put(k, posmod(int(Store.cfg(k, UI.AUTO)) + d, UI.AI.size()))
+			if int(Store.cfg(k, 0)) == UI.AUTO and not Store.data.cfg.has("force_auto"):
+				Store.put("force_auto", 50)
 		"steer":
 			Store.put(k, posmod(int(Store.cfg(k, 0)) + d, 3))
 		"assist":
@@ -1324,7 +1459,7 @@ func _update_hud() -> void:
 	var f := Vector2.from_angle(player.heading)
 	hud.v = {
 		title = "%s · %s" % [track.title, "RW" if track.reverse else "FW"],
-		sub = "%s · %s m · %s" % ["Rennen" if race else "Training", ("%.1f" % track.length).replace(".", ","), cls],
+		sub = "%s · %s m · %s" % ["Rennen" if race else "Training", ("%.1f" % track.length).replace(".", ","), UI.cls_name(cls)],
 		lap = "%d/%d" % [mini(player.lap + 1, laps_total), laps_total] if race else str(player.lap),
 		cur = Store.fmt(player.lap_time) if player.cp > 0 else "0.000", last = Store.fmt(player.last_lap), best = Store.fmt(player.best_lap), rec = Store.fmt(Store.record(rec_key)),
 		kmh = int(player.kmh()), gear = "R" if player.vel.dot(f) < -.02 else "D", draft = player.draft > .25 and player.speed() > .5, gas = player.in_throttle, brk = player.in_brake, wear = player.wear_on, fuel = player.fuel, tyre = player.tyre, comp = player.compound,
@@ -1531,7 +1666,7 @@ func _build_cmd(c: String) -> void:
 			else:
 				Store.data.own.erase(bid)
 				_forget(bid)
-				Store.put("track", "heckenhoim")
+				Store.put("track", Track.IDS[0])
 				_build_leave()
 		"name":
 			ui.show_page("keys")

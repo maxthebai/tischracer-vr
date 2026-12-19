@@ -30,7 +30,7 @@ func run():
 			m.set_process(true); m._on_action("menu")
 		k += 1
 	Store.put("level", 2); view(eye, at, 62); m.ui_quad.visible = true; m._open_menu("main"); await shot("menu")
-	for id in ["heckenhoim", "carlo", "cerbelona", "eifelcombo", "twin", "downunder"]:
+	for id in Track.IDS:
 		Store.put("track", id); m._load_track()
 		board(); m.ui_quad.visible = false; view(Vector3(0,1.55,.25), Vector3(0,.74,-.36), 60); await shot("o_" + id)
 		await near("p_" + id, Vector3(0, .26, .26))

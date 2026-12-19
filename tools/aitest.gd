@@ -9,8 +9,8 @@ func _init():
 	var extra := ["SPLLLGGGGLLLG", "SGPRGLLGLLNLLG", "SGPLLLGUGDLLLG", "SPGLLRLLGLLG", "SWLLLGGGGGGGLLLG", "SwLLLGGGGGGGLLLG", "SQLLLGGGGGLLLG", "SqGLLLGGGGGGLLLG"]
 	var made := 0
 	for t in 400:   # Zufallsstrecken mit Boxengasse
-		if made >= 8: break
-		var bag: Array = ["L", "L", "R", "G", "l", "K", "N"]; bag.shuffle()
+		if made >= 6: break
+		var bag: Array = ["L", "R", "G", "l", "K", ["C", "c", "N"][t % 3], ["V", "v"][t % 2]]; bag.shuffle()
 		var s: String = "S" + ["P", "GQ", "W", "Gq"][t % 4] + "".join(bag)
 		if not Pieces.overlaps(Pieces.build(s)).is_empty(): continue
 		var cl: String = Pieces._meet(s, "", Pieces.build(s), 4)

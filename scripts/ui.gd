@@ -12,7 +12,12 @@ const RED := Color(0.86, 0.07, 0.06)
 const TXT := Color(0.94, 0.95, 0.95)
 const DIM := Color(0.60, 0.64, 0.66)
 const COLORS := [["Rot", Color(.80, .05, .05), Color(.95, .95, .95)], ["Gelb", Color(.98, .76, .03), Color(.06, .06, .07)], ["Blau", Color(.06, .25, .75), Color(.95, .95, .95)], ["Grün", Color(.35, .80, .05), Color(.06, .06, .07)], ["Schwarz", Color(.07, .07, .08), Color(.85, .06, .05)], ["Weiß", Color(.93, .93, .93), Color(.05, .35, .75)], ["Orange", Color(.98, .40, .03), Color(.05, .10, .25)], ["Türkis", Color(.02, .66, .66), Color(.95, .95, .95)]]
-const AI := ["Anfänger", "Normal", "Mittelschwer", "Profi", "Legende"]
+const AI := ["Anfänger", "Normal", "Mittelschwer", "Profi", "Legende", "Automatisch", "Eigene Stärke"]
+const FORCE := [15, 47, 61, 75, 96]     # feste Stufen in Prozent
+const AUTO := 5
+const OWN := 6
+const CLS := {"Formel 1": "Formel", "LMP2": "Prototyp", "GT3": "GT"}      # Anzeigename je Klasse
+
 const LAPS := [3, 5, 10, 20]
 const STEER := ["Linker Stick", "Lenkrad (beide Hände)", "Rechte Hand neigen"]
 const WEAR := ["Aus", "Normal", "Schnell"]
@@ -40,6 +45,14 @@ func _init() -> void:
 	for id in Track.IDS:
 		var d := Track.read(id)
 		infos[id] = {name = d.name, maker = d.maker, w = d.w, h = d.h, len = d.length, o = Track.pts(d.o), i = Track.pts(d.i)}
+
+## Stärke der Gegner in Prozent
+static func force() -> float:
+	var l := int(Store.cfg("level", AUTO))
+	return float(FORCE[l]) if l < AUTO else float(Store.cfg("force_auto" if l == AUTO else "force", 50))
+
+static func cls_name(c: String) -> String:
+	return CLS.get(c, c)
 
 static func label(t: String, sz: int, col := TXT, f: Font = null) -> Label:
 	var l := Label.new()
@@ -105,6 +118,8 @@ func show_page(p: String) -> void:
 		"build": _build()
 		"keys": _keys()
 		"update": _update()
+		"tune": _tune()
+		"intro": _intro()
 	queue_redraw()
 
 func _add(c: Control, x: float, y: float, w := 0.0, h := 0.0) -> Control:
@@ -171,9 +186,9 @@ func _main() -> void:
 	if upd:
 		var has := upd.state in ["found", "ready", "loading"]
 		_add(button(("UPDATE %s  ›" % upd.version) if has else "Version " + upd.current, "go:update", has, 24 if has else 18), 430, 26, 280 if has else 170, 50)
-	var cur: String = Store.cfg("track", "heckenhoim")
+	var cur: String = Track.valid(Store.cfg("track", ""))
 	var own: Array = Store.data.get("own", {}).keys()
-	_tab("ORIGINALSTRECKEN", 0, 34, 318)
+	_tab("STRECKEN", 0, 34, 318)
 	_tab("EIGENBAU (%d)" % own.size(), 1, 364, 318)
 	var ids: Array = Track.IDS
 	if tab == 1:
@@ -213,30 +228,39 @@ func _main() -> void:
 	if tab == 1 and own.size() > 7:
 		_add(button("Weitere Strecken  ›", "ownpage", false, 20), 34, 736, 648, 36)
 	elif tab == 1 and own.is_empty():
-		_add(label("Baue aus Carrera-Hybrid-Teilen deine\neigene Strecke, mit Brücken, Steilkurven\nund Boxengasse.", 24, DIM), 370, 160)
+		_add(label("Baue deine eigene Strecke mit\nBrücken, Steilkurven, Schikanen\nund Boxengasse.", 21, DIM), 370, 160)
 	var x := 712.0
 	_add(label("RENNEN", 22, DIM), x, 106)
 	var race: bool = Store.cfg("race", true)
-	var rows := [["Modus", "Rennen" if race else "Training", "race"], ["Fahrzeug", Store.cfg("cls", "GT3"), "cls"], ["Farbe", COLORS[int(Store.cfg("color", 0))][0], "color"], ["Richtung", "Rückwärts (RW)" if Store.cfg("rev", false) else "Vorwärts (FW)", "rev"]]
+	var rows := [["Modus", "Rennen" if race else "Training", "race"], ["Fahrzeug", cls_name(Store.cfg("cls", "GT3")), "cls"], ["Farbe", COLORS[int(Store.cfg("color", 0))][0], "color"], ["Richtung", "Rückwärts (RW)" if Store.cfg("rev", false) else "Vorwärts (FW)", "rev"]]
 	if race:
-		rows += [["Runden", str(LAPS[int(Store.cfg("laps", 1))]), "laps"], ["Gegner", str(int(Store.cfg("ai", 3))), "ai"], ["KI-Stärke", AI[int(Store.cfg("level", 1))], "level"]]
+		rows += [["Runden", str(LAPS[int(Store.cfg("laps", 1))]), "laps"], ["Gegner", str(int(Store.cfg("ai", 3))), "ai"], ["KI-Stärke", AI[int(Store.cfg("level", AUTO))] + (" · %d %%" % roundi(force()) if int(Store.cfg("level", AUTO)) == AUTO else ""), "level"]]
+		if int(Store.cfg("level", AUTO)) == OWN:
+			rows += [["", "", "force"]]
 	else:
 		rows += [["Geist", "An" if Store.cfg("ghost", true) else "Aus", "ghost"]]
 	rows += [["Reifen", Store.cfg("tyre", "Mittel"), "tyre"], ["Sprit & Reifen", WEAR[int(Store.cfg("wear", 1))], "wear"]]
-	_rows(rows, x, 142, 614, 52)
+	_rows(rows, x, 140, 614, 52 if rows.size() < 10 else 47)
 	var rec := Store.record(Store.key(cur, Store.cfg("rev", false), Store.cfg("cls", "GT3")))
 	_add(label("DEINE BESTZEIT", 18, DIM), x, 618)
 	_add(label(Store.fmt(rec) + (" s" if rec > 0 else ""), 40, Color(1, .80, .2), ital), x, 636)
 	_add(button("STARTEN", "start", true, 44), x + 290, 616, 324, 92)
-	_add(button("Tisch / Position", "go:place"), 34, 780, 318, 78)
-	_add(button("Steuerung & Optionen", "go:opts"), 364, 780, 318, 78)
-	_add(button("Hilfe", "go:help"), x, 780, 301, 78)
-	_add(button("Beenden", "quit"), x + 313, 780, 301, 78)
+	_add(button("Tisch / Position", "go:place", false, 26), 34, 780, 250, 78)
+	_add(button("Steuerung & Optionen", "go:opts", false, 26), 296, 780, 320, 78)
+	_add(button("Auto tunen" + ("  ●" if _tuned() else ""), "go:tune", false, 26), 628, 780, 260, 78)
+	_add(button("Hilfe", "go:help", false, 26), 900, 780, 200, 78)
+	_add(button("Beenden", "quit", false, 26), 1112, 780, 214, 78)
 	if info != "":
 		_add(label(info, 21, Color(1, .80, .2)), x, 722, 614, 40)
 
 func _rows(rows: Array, x: float, y: float, w: float, step: float) -> void:
 	for r in rows:
+		if r[2] == "force":
+			_add(label("Stärke", 25, DIM), x, y + 6)
+			_add(Slide.new(self, "force", 0, 100, 1, force(), true), x + 190, y, 330, step - 8)
+			_add(label("%d %%" % roundi(force()), 26, TXT, bold), x + 538, y + 4).name = "v_force"
+			y += step
+			continue
 		_add(label(r[0], 25, DIM), x, y + 9)
 		_add(_arrow("‹", "prev:" + r[2]), x + 190, y, 58, step - 10)
 		var pc := Panel.new()
@@ -292,7 +316,7 @@ func _place() -> void:
 	_add(l, 34, 640, 1290, 100)
 	_add(button("FERTIG", "placed", true, 36), 34, 780, 318, 78)
 
-const PARTS := ["G", "L", "R", "l", "r", "X", "U", "D", "B", "H", "h", "K", "k", "N", "g", "P", "Q", "W"]
+const PARTS := ["G", "L", "R", "l", "r", "X", "V", "v", "H", "h", "K", "k", "C", "U", "D", "B", "N", "g", "P", "Q", "W"]
 
 func _build() -> void:
 	var t := label("STRECKENBAU", 34, TXT, ital)
@@ -303,15 +327,15 @@ func _build() -> void:
 	for i in PARTS.size():
 		var id: String = PARTS[i]
 		var b := button("", "add:" + id)
-		_add(b, 34 + (i % 9) * 144.2, 160 + (i / 9) * 150, 136, 138)
+		_add(b, 34 + (i % 11) * 118, 160 + (i / 11) * 150, 110, 138)
 		var ic := PartIcon.new("UGD" if id == "X" else id)
-		ic.position = Vector2(8, 6)
-		ic.size = Vector2(120, 88)
+		ic.position = Vector2(6, 6)
+		ic.size = Vector2(98, 88)
 		b.add_child(ic)
-		var l := label("Brücke (3 Teile)" if id == "X" else Pieces.DEF[id].n, 15, TXT, bold)
+		var l := label("Brücke" if id == "X" else Pieces.DEF[id].n, 13, TXT, bold)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.position = Vector2(0, 104)
-		l.size = Vector2(136, 26)
+		l.size = Vector2(110, 26)
 		b.add_child(l)
 	# Teilefolge
 	var n: int = build.seq.length()
@@ -342,9 +366,9 @@ func _build() -> void:
 	_add(button("Tisch / Position", "go:place", false, 26), 446, 700, 280, 66)
 	if build.old:
 		_add(button("Wirklich löschen?" if build.del else "Strecke löschen", "bld:erase", build.del, 26), 738, 700, 290, 66)
-	if Pit.is_pit(build.seq[build.sel]):
+	if Pit.flips(build.seq[build.sel]):
 		var left: bool = build.seq[build.sel] == build.seq[build.sel].to_lower()
-		_add(button("Box: " + ("links" if left else "rechts"), "bld:flip", false, 26), 1040, 700, 286, 66)
+		_add(button(("Box: " if Pit.is_pit(build.seq[build.sel]) else "Zuerst: ") + ("links" if left else "rechts"), "bld:flip", false, 26), 1040, 700, 286, 66)
 	_add(button("SPEICHERN", "bld:save", ok, 32), 34, 784, 400, 78)
 	_add(button("SPEICHERN & FAHREN", "bld:drive", ok, 32), 446, 784, 582, 78)
 	_add(button("Abbrechen", "bld:cancel"), 1040, 784, 286, 78)
@@ -404,6 +428,10 @@ class PartIcon extends Control:
 			col = Color(.60, .34, .16)
 		elif Pit.is_pit(id):
 			col = Color(.16, .42, .56)
+		elif id in ["C", "c"]:
+			col = Color(.62, .16, .14)
+		elif id in ["V", "v"]:
+			col = Color(.22, .46, .34)
 		elif id == "B":
 			col = Color(.44, .36, .50)
 		draw_colored_polygon(road, col)
@@ -435,10 +463,126 @@ func _legend(x: float, y: float) -> void:
 
 func _help() -> void:
 	_head("HILFE")
-	_legend(34, 180)
-	_add(label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: Durch die Einfahrt in die Boxengasse, in einer freien blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• Dicht hinter einem Gegner hast du Windschatten und bist auf der Geraden schneller.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 24), 34, 400)
-	_add(label("Inoffizielles Fanprojekt, inspiriert von NanoRacer, Carrera Hybrid, DR!FT und Roll-Rennstrecke. Keine Verbindung zu den Marken.", 19, DIM), 34, 700)
+	_legend(34, 164)
+	var hl := label("• Der Trigger ist stufenlos: halb gedrückt ist halbes Gas.\n• Vor der Kurve bremsen. Zu schnell eingelenkt rutscht das Heck, dann gegenlenken.\n• Bei „Lenkrad“ hältst du beide Controller wie ein Lenkrad und drehst sie.\n• Sprit und Reifen: Durch die Einfahrt in die Boxengasse, in einer freien blauen Box anhalten, bis „Fertig“ erscheint. Weiche Reifen sind schneller, halten aber kürzer.\n• In der Schikane sind die rot-weißen Curbs der kürzere Weg, aber rutschig.\n• Dicht hinter einem Gegner hast du Windschatten und bist auf der Geraden schneller.\n• Eine Runde zählt nur, wenn du alle Streckenteile in der richtigen Richtung fährst.\n• Im Training fährt deine beste Runde als blauer Geist mit.", 22)
+	hl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	hl.add_theme_constant_override("line_spacing", -3)
+	_add(hl, 34, 380, 1290, 320)
+	_add(label("Unabhängiges, kostenloses Hobbyprojekt. Strecken, Autos, Grafik und Töne sind eigens für dieses Spiel entstanden.", 19, DIM), 34, 706)
+	_add(button("Einführung starten", "intro:start"), 1008, 780, 318, 78)
 	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
+
+func _tuned() -> bool:
+	return tune_of(Store.cfg("cls", "GT3")).any(func(v): return int(v) != 0)
+
+static func tune_of(c: String) -> Array:
+	var t: Array = Store.cfg("tune", {}).get(c, [])
+	return t if t.size() == Car.TUNE.size() else [0, 0, 0, 0, 0]
+
+func _tune() -> void:
+	var cls: String = Store.cfg("cls", "GT3")
+	_head("AUTO TUNEN · " + cls_name(cls).to_upper())
+	var t := tune_of(cls)
+	_add(label("Jeder Vorteil kostet etwas. Die Einstellung gilt nur für diese Klasse und nur für dein Auto.", 22, DIM), 34, 160)
+	for i in Car.TUNE.size():
+		var d: Dictionary = Car.TUNE[i]
+		var y := 206.0 + i * 92
+		_add(label(d.n, 28, TXT, bold), 34, y + 12)
+		_add(Slide.new(self, "tune%d" % i, -3, 3, 1, float(t[i]), false), 200, y, 560, 52)
+		_add(label(d.a, 18, DIM), 200, y + 52)
+		var r := label(d.b, 18, DIM)
+		r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_add(r, 460, y + 52, 300, 24)
+	_add(label("SO FÄHRT DEIN AUTO", 22, DIM), 830, 206)
+	var base: Array = Car.PHYS[cls] + [1.0]
+	var now := Car.tuned(Car.PHYS[cls], t)
+	var k := 0
+	for q in [["Endtempo", 0, 1.10], ["Beschleunigung", 1, 1.22], ["Bremsen", 2, 1.18], ["Kurvenhalt", 3, 1.08], ["Wendigkeit", 4, 1.18], ["Sparsamkeit", 6, 1.24]]:
+		var f: float = now[q[1]] / base[q[1]]
+		if q[1] == 6:
+			f = 1.0 / f
+		var y := 246.0 + k * 66
+		_add(label(q[0], 24), 830, y)
+		var b := Panel.new()
+		b.add_theme_stylebox_override("panel", box(PANEL, LINE, 1))
+		_add(b, 1030, y + 6, 210, 24)
+		var v := clampf((f - 1.0) / (float(q[2]) - 1.0), -1, 1) * 103.0
+		var c := ColorRect.new()
+		c.color = Color(.25, .85, .45) if v >= 0 else Color(1, .45, .2)
+		if absf(v) > 1.0:
+			_add(c, 1135 + minf(v, 0.0), y + 8, absf(v), 20)
+		var z := ColorRect.new()
+		z.color = TXT
+		_add(z, 1134, y + 4, 2, 28)
+		_add(label("%+d %%" % roundi((f - 1.0) * 100), 22, DIM if absf(v) < 1 else TXT, bold), 1252, y + 1)
+		k += 1
+	k = 0
+	for p in [["Ausgewogen", "bal"], ["Enge Strecke", "turn"], ["Schnelle Strecke", "fast"], ["Langes Rennen", "long"]]:
+		_add(button(p[0], "preset:" + p[1], false, 24), 34 + k * 324, 684, 312, 66)
+		k += 1
+	_add(button("‹  Zurück", "back", true), 34, 780, 318, 78)
+
+func _intro() -> void:
+	_head("WILLKOMMEN!")
+	var l := label("Deine Strecke steht. In einer kurzen Einführung lernst du in einer Runde Gas geben, bremsen und lenken. Das dauert etwa eine Minute.", 32)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_add(l, 34, 190, 1290, 140)
+	_legend(34, 360)
+	_add(button("EINFÜHRUNG STARTEN", "intro:start", true, 38), 34, 640, 640, 104)
+	_add(button("Überspringen", "intro:skip", false, 30), 700, 640, 320, 104)
+
+## Schieberegler, der auch mit dem Zeigestrahl gut zu treffen ist
+class Slide extends Control:
+	var ui: UI
+	var key: String
+	var lo: float
+	var hi: float
+	var st: float
+	var val: float
+	var live: bool
+	var drag := false
+	func _init(u: UI, k: String, a: float, b: float, step: float, v: float, lv: bool) -> void:
+		ui = u
+		key = k
+		lo = a
+		hi = b
+		st = step
+		val = v
+		live = lv
+	func _move(x: float) -> void:
+		var v := clampf(snappedf(lerpf(lo, hi, (x - 26.0) / (size.x - 52.0)), st), lo, hi)
+		if v != val:
+			val = v
+			queue_redraw()
+			var l := ui.body.get_node_or_null("v_" + key)
+			if live and l:
+				l.text = "%d %%" % roundi(v)
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			drag = e.pressed
+			if e.pressed:
+				_move(e.position.x)
+			else:
+				ui.action.emit("set:%s:%s" % [key, str(val)])
+			accept_event()
+		elif e is InputEventMouseMotion and drag:
+			_move(e.position.x)
+			accept_event()
+	func _draw() -> void:
+		var y := size.y * .5
+		var f := (val - lo) / (hi - lo)
+		var x := lerpf(26.0, size.x - 26.0, f)
+		draw_style_box(UI.box(UI.PANEL, UI.LINE, 2), Rect2(0, 0, size.x, size.y))
+		draw_line(Vector2(26, y), Vector2(size.x - 26, y), UI.LINE, 6)
+		if lo < 0.0:
+			for k in int((hi - lo) / st) + 1:
+				var tx := lerpf(26.0, size.x - 26.0, float(k) / ((hi - lo) / st))
+				draw_line(Vector2(tx, y - 11), Vector2(tx, y + 11), UI.DIM if k * 2 != int((hi - lo) / st) else UI.TXT, 3)
+			draw_line(Vector2(size.x * .5, y), Vector2(x, y), UI.RED, 8)
+		else:
+			draw_line(Vector2(26, y), Vector2(x, y), UI.RED, 8)
+		draw_circle(Vector2(x, y), minf(20.0, size.y * .42), UI.TXT, true, -1, true)
+		draw_circle(Vector2(x, y), minf(13.0, size.y * .28), UI.RED, true, -1, true)
 
 func _result() -> void:
 	_head(result_title)
@@ -456,6 +600,8 @@ func _result() -> void:
 		for c in 5:
 			_add(label(str(r.v[c]), 32, TXT, ital if c == 0 else bold), xs[c], y)
 		y += 68
+	if info != "":
+		_add(label(info, 24, Color(1, .80, .2)), 34, 726)
 	_add(button("NOCHMAL", "restart", true, 36), 34, 780, 318, 78)
 	_add(button("Hauptmenü", "menu"), 364, 780, 318, 78)
 

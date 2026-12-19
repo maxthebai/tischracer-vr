@@ -1,11 +1,11 @@
-**Neu in 1.3.0**
+**Neu in 2.0.0**
 
-- **Richtige Boxengasse:** eigene Spur mit Einfahrt, Trennstreifen, Garagen, Boxencrew und Ampel statt nur blauer Felder.
-- **Drei Größen im Streckenbauer:** Klein (2 Boxen), Mittel (3 Boxen) und Groß (5 Boxen). Bei Mittel und Groß fährst du aus der Gasse in deine eigene Box, andere Autos kommen vorbei. Die Seite ist wählbar: rechts oder links.
-- **Originalstrecken:** Sechs von acht haben jetzt eine echte Boxengasse. Auf Downunder und Hymat ist kein Platz, dort bleiben Haltefelder am Rand.
-- **Neue KI-Stärke „Mittelschwer“** zwischen Normal und Profi.
-- **Bots:** Sie achten beim Ausfahren aus der Box auf den Verkehr und rempeln dort weniger.
+- **Acht neue Strecken:** Tannengrund, Hafenring, Dünenlauf, Frostbogen, Vulkania, Albtraum, Viadukt und Steilwand, alle mit Boxengasse. Sie ersetzen die bisherigen Strecken.
+- **Neue Streckenteile:** Schikane mit überfahrbaren Curbs und eine breite Kurve mit Innen- und Außenlinie.
+- **Auto tunen:** Fünf Regler für Getriebe, Flügel, Bremsen, Lenkung und Motor. Jeder Vorteil kostet etwas.
+- **Automatische KI-Stärke:** Die Gegner passen sich zwischen den Rennen deinem Tempo an. Mit „Eigene Stärke“ stellst du sie stufenlos ein.
+- **Einführung:** Neulinge lernen in einer Runde Gas, Bremse und Lenkung. Du findest sie auch unter Hilfe.
 
-Bestzeiten, eigene Strecken und Einstellungen bleiben beim Update erhalten.
+Deine eigenen Strecken, deren Bestzeiten und deine Einstellungen bleiben erhalten.
 
-Inoffizielles Fanprojekt, keine Verbindung zu NanoRacer, Carrera, Sturmkind oder Roll-Rennstrecke.
+Unabhängiges, kostenloses Hobbyprojekt.
