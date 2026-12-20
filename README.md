@@ -43,7 +43,9 @@ Es gibt 23 Teile, darunter:
 
 Fünf Bots mit eigenem Charakter: Kurvenkönig (stark in Kurven), Boxenfuchs (macht kaum Fehler), Driftdachs (weite Linien), Vollgas-Vera (schnell auf Geraden) und Schikanen-Siggi (verteidigt hart). Wie ruppig es zugeht, stellst du unter **Steuerung & Optionen → Gegner fahren** ein. Windschatten gilt für alle, auch für dich.
 
-Die **KI-Stärke** hat fünf feste Stufen, dazu:
+Jeder Bot plant seine Boxenstopps selbst: Reifen, Runde und Anzahl der Stopps werden in jedem Rennen neu verteilt. Hängt einer lange fest, kommt er früher rein. Ist die Box voll, bleibt er noch eine Runde draußen. Kurz vor Schluss wird nur so viel getankt wie nötig.
+
+Die **KI-Stärke** merkt sich das Spiel für jede Strecke einzeln. Sie hat fünf feste Stufen, dazu:
 
 - **Automatisch:** Nach jedem Rennen fahren die Gegner etwas schneller oder langsamer, bis es spannend wird. Während des Rennens ändert sich nichts.
 - **Eigene Stärke:** stufenlos per Schieberegler.

@@ -524,12 +524,17 @@ func drive_ai(cars: Array, dt: float) -> void:
 		vt *= 1.0 + .055 * aggro
 	if erring:
 		vt *= 1.10
+	vt *= lerpf(sqrt(TYRES[compound][0]), 1.0, straight) if wear_on else 1.0
+	var behind := false
 	for o: Car in cars:      # nicht stumpf auffahren, aber Druck machen
 		if o == self or absf(o.y - y) > .03:
 			continue
 		var g := gap_to(o)
+		if g > .04 and g < .32 and not o.rail:
+			behind = true
 		if g > .04 and g < .155 and absf(o.loff - loff) < .040:
 			vt = minf(vt, o.speed() + (.04 + .12 * aggro) * clampf((g - .07) / .06, -.5, 1.0))
+	held = held + dt if behind else maxf(0.0, held - dt * 2.0)
 	if wear_on:
 		vt = minf(vt, _pit_plan(cars))
 		if rail:
@@ -556,7 +561,95 @@ func laps_left() -> float:
 	return minf(fuel / maxf(.0001, per * .86), maxf(0.0, tyre - .18) / maxf(.0001, per * .80 * TYRES[compound][1]))
 
 var laps_goal := 99
-var plan := 0            # KI: stoppt früher oder später als die anderen
+
+# KI-Boxenstrategie: jedes Rennen neu gewürfelt
+const FAVS := ["Mittel", "Hart", "Weich", "Weich", "Hart"]      # Lieblingsreifen je Charakter
+var pit_lap := 99.0      # so viele Runden nach dem letzten Stopp geht es in die Box
+var pit_open := 99.0     # ab hier lohnt sich ein Stopp, z. B. um einen Vordermann zu überholen
+var stint0 := 0.0        # gefahrene Runden beim letzten Stopp
+var next_tyre := "Mittel"
+var held := 0.0          # wie lange hängt er schon hinter jemandem fest
+var skip_lap := -9       # diese Runde bewusst draußen geblieben
+
+func laps_done() -> float:
+	return progress() / track.length
+
+## So weit kommt er mit vollem Tank und frischen Reifen
+func stint_len(tyre_name: String) -> float:
+	var per := track.length * use_per_m
+	return minf(1.0 / maxf(.0001, per * .86), .82 / maxf(.0001, per * .80 * TYRES[tyre_name][1]))
+
+func stops_needed(left: float, tyre_name: String) -> int:
+	var full := stint_len(tyre_name)
+	return 0 if left <= full - .2 else ceili((left - full + .2) / maxf(.3, full - 1.2))
+
+func _pick_tyre(left: float, fav: String) -> String:
+	var best := 99
+	for t in TYRES:
+		best = mini(best, stops_needed(left, t))
+	var ok := []
+	for t in TYRES:     # höchstens ein Stopp mehr als nötig, und der Satz muss für zwei Runden reichen
+		if stops_needed(left, t) <= best + (1 if randf() < .35 else 0) and (stint_len(t) > 2.2 or left < stint_len(t) - .2):
+			ok.append(t)
+	if ok.is_empty():
+		return "Hart"
+	return fav if fav in ok and randf() < .55 else ok.pick_random()
+
+## Legt fest, wann der nächste Stopp kommt. u (0..1): früh oder spät im möglichen Fenster.
+func plan_stop(u: float) -> void:
+	var left := laps_goal - maxf(0.0, laps_done())
+	stint0 = maxf(0.0, laps_done())
+	held = 0.0
+	var n := stops_needed(left, compound)
+	if n == 0 or laps_goal > 90:
+		pit_lap = 99.0
+		pit_open = 99.0
+		return
+	var full := stint_len(compound)
+	pit_open = maxf(.8, left - (full - .2) - (n - 1) * maxf(.3, full - 1.2))
+	pit_lap = lerpf(pit_open, maxf(pit_open, full - 1.2), u)
+	next_tyre = _pick_tyre(left - pit_lap, FAVS.pick_random())
+	box_home = randi() % maxi(1, track.pit.slots.size())
+
+func race_plan(k: int, u: float) -> void:
+	compound = _pick_tyre(laps_goal, FAVS[k % FAVS.size()])
+	plan_stop(u)
+
+## Genug für den Rest des Rennens? Dann nicht länger warten als nötig.
+func _served() -> bool:
+	if fuel >= 1.0 and tyre >= 1.0:
+		return true
+	if laps_goal > 90:
+		return false
+	var left := laps_goal - laps_done() + .6
+	var per := track.length * use_per_m
+	return fuel >= left * per * .86 and tyre >= .20 + left * per * .80 * TYRES[compound][1]
+
+func _wants_stop(cars: Array) -> bool:
+	if finished or cp == 0:
+		return false
+	var rest := laps_left()
+	if rest >= laps_goal - laps_done() + .1:
+		return false
+	if rest < 1.25:
+		return true
+	var d := laps_done() - stint0
+	var busy := 0
+	var rivals := 0
+	for o: Car in cars:
+		if o != self and o.pit_mode > 0:
+			busy += 1
+		elif o != self and o.wear_on and o.laps_left() < rest + .3:
+			rivals += 1
+	var room: int = track.pit.slots.size()
+	if rest < 2.35 and d > .6 and rivals >= room and busy < room:
+		return true      # nächste Runde wollen zu viele gleichzeitig rein
+	if d < pit_open or skip_lap == lap:
+		return false
+	if busy >= 2 and rest > 2.3:      # volle Box: lieber noch eine Runde
+		skip_lap = lap
+		return false
+	return d >= pit_lap or held > 6.0 and busy == 0
 var idle := 0.0
 var crawl := 0.0
 var crawl_at := 0.0
@@ -592,11 +685,29 @@ func _choose_slot(cars: Array) -> int:
 			var q := (box_home + k) % cnt
 			if not used.has(q):
 				return q
-		return -1
+		return _queue_slot(cars)
 	var free := cnt - 1      # hintereinander: von vorn belegen
 	for k in used:
 		free = mini(free, k - 1)
-	return free
+	return free if free >= 0 or pit.through else _queue_slot(cars)
+
+## Alles belegt, aber der Tank reicht nicht mehr: hinter einem anderen Auto anstehen.
+func _queue_slot(cars: Array) -> int:
+	if laps_left() >= 1.25:
+		return -1
+	var cnt: int = track.pit.slots.size()
+	var users := []
+	users.resize(cnt)
+	users.fill(0)
+	for o: Car in cars:
+		if o != self and o.pit_mode > 0 and o.box_slot >= 0:
+			users[o.box_slot] += 1
+	if not track.pit.through:
+		return 0 if users[0] <= 2 else -1
+	for k in cnt:
+		if users[k] == 1:
+			return k
+	return -1
 
 ## Entscheidet über Stopps und liefert das erlaubte Tempo bis zur Einfahrt.
 func _pit_plan(cars: Array) -> float:
@@ -620,9 +731,9 @@ func _pit_plan(cars: Array) -> float:
 			m_wait = 0.0
 			r_block = 0.0
 			return 99.0
-		if finished or cp == 0 or laps_left() >= minf(1.2 + (plan * .6 if stops == 0 else 0.0), laps_goal - lap):
-			return 99.0
 		if entry > int(1.3 / track.ds) or entry < int(.30 / track.ds):
+			return 99.0
+		if not _wants_stop(cars):
 			return 99.0
 		var slot := _choose_slot(cars)
 		if slot < 0:
@@ -674,8 +785,12 @@ func _rail_step(dt: float) -> void:
 			in_box = true
 			fuel = minf(1.0, fuel + dt / 2.8)
 			tyre = minf(1.0, tyre + dt / 2.4)
-			if fuel >= 1.0 and tyre >= 1.0:
+			if compound != next_tyre:
+				compound = next_tyre
+				tyre = minf(tyre, .25)
+			if _served():
 				stops += 1
+				plan_stop(randf())
 				pit_mode = 2
 				in_box = false
 				r_wait = 0.0
@@ -700,11 +815,12 @@ func _rail_step(dt: float) -> void:
 							m_wait += dt
 						break
 	for o: Car in r_cars:    # steht jemand in der Spur, dahinter warten
-		if track.pit.through and o.rail and (o.in_box or o.box_slot != box_slot and o.rv < .02):
+		if track.pit.through and o.rail and o.box_slot != box_slot and (o.in_box or o.rv < .02):
 			continue
 		if o != self and r_block < 5.0 and (o.pos - pos).dot(f) > 0.0 and o.pos.distance_to(pos) < .125 and absf((o.pos - pos).dot(Vector2(-f.y, f.x))) < .042:
 			goal = minf(goal, 0.0 if o.pos.distance_to(pos) < .112 else o.speed())
-			r_block += dt
+			if not (o.in_box and pit_mode == 1):      # anstehen ist kein Stau
+				r_block += dt
 	rv = move_toward(rv, goal, dt * (2.4 if goal < rv else p[1]))
 	rs += rv * dt / track.ds
 	var a := _rail_point(rs)

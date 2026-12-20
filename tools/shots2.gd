@@ -23,8 +23,8 @@ func run():
 		if not seen.has(m.tut): seen[m.tut] = snappedf(i / 60.0, .1)
 		if m.tut == -1: break
 	print("Schritte ", seen, " Seite ", m.ui.page); m.set_process(true); m.demo.erase("auto"); m.ui_quad.visible = true; view(eye, at, 62); await shot("a_main")
-	m._on_action("next:level"); m._on_action("prev:level"); print("Stufe ", Store.cfg("level", -1), " ", UI.force())
-	Store.put("level", 6); m.ui.show_page("main"); await process_frame
+	m._on_action("next:level"); m._on_action("prev:level"); print("Stufe ", UI.level(), " ", UI.force())
+	UI.set_level("level", 6); m.ui.show_page("main"); await process_frame
 	var sl: Control
 	for c in m.ui.body.get_children():
 		if c is UI.Slide: sl = c
@@ -38,7 +38,7 @@ func run():
 	m._on_action("bld:cancel")
 	for id in Track.IDS:
 		Store.put("track", id); m._load_track(); board(); m.ui_quad.visible = false; view(Vector3(0,1.55,.25), Vector3(0,.74,-.36), 60); await shot("o_" + id)
-	m.demo["auto"] = "1"; Store.put("track", "viadukt"); Store.put("level", 5); Store.put("ai", 5); Store.put("race", true); m.tut = -1; m._start(); m.count_t = 99; m.set_process(false); m._countdown(.01); sim(7.0); m._update_hud()
+	m.demo["auto"] = "1"; Store.put("track", "viadukt"); UI.set_level("level", 5); Store.put("ai", 5); Store.put("race", true); m.tut = -1; m._start(); m.count_t = 99; m.set_process(false); m._countdown(.01); sim(7.0); m._update_hud()
 	view(Vector3(-.45,1.08,.30), Vector3(-.1,.76,-.36), 52); await shot("r_viadukt")
 	for i in 60 * 150:
 		m._drive(1/60.0)

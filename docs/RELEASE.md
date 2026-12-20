@@ -1,15 +1,9 @@
-**Neu in 2.0.1**
+**Neu in 2.1.0**
 
-- Updates in der App funktionieren wieder, nachdem das Projekt auf GitHub umbenannt wurde. Wer Version 2.0.0 oder älter hat, muss diese APK einmal von Hand installieren.
+- **KI-Stärke je Strecke:** Jede Strecke merkt sich ihre eigene Einstellung, auch bei „Automatisch“ und „Eigene Stärke“. Deine bisherige Einstellung ist überall der Startpunkt.
+- **Verschiedene Boxenstrategien:** Die Bots fahren nicht mehr der Reihe nach in die Box. Reifen, Runde und Zahl der Stopps ändern sich in jedem Rennen. Sie kommen früher, wenn sie festhängen, und warten, wenn die Box voll ist.
+- Vor Rennende tanken die Bots nur noch so viel, wie sie brauchen.
 
-**Neu in 2.0.0**
-
-- **Acht neue Strecken:** Tannengrund, Hafenring, Dünenlauf, Frostbogen, Vulkania, Albtraum, Viadukt und Steilwand, alle mit Boxengasse. Sie ersetzen die bisherigen Strecken.
-- **Neue Streckenteile:** Schikane mit überfahrbaren Curbs und eine breite Kurve mit Innen- und Außenlinie.
-- **Auto tunen:** Fünf Regler für Getriebe, Flügel, Bremsen, Lenkung und Motor. Jeder Vorteil kostet etwas.
-- **Automatische KI-Stärke:** Die Gegner passen sich zwischen den Rennen deinem Tempo an. Mit „Eigene Stärke“ stellst du sie stufenlos ein.
-- **Einführung:** Neulinge lernen in einer Runde Gas, Bremse und Lenkung. Du findest sie auch unter Hilfe.
-
-Deine eigenen Strecken, deren Bestzeiten und deine Einstellungen bleiben erhalten.
+**Wichtig:** Wer noch 2.0.0 oder älter hat, muss diese APK einmal von Hand installieren.
 
 Unabhängiges, kostenloses Hobbyprojekt.

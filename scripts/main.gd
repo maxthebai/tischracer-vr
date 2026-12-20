@@ -364,7 +364,6 @@ func _make_car(cls: String, col: Array, nm: String) -> Car:
 	c.use_per_m = 1.0 / (tank * (.6 if wear == 2 else 1.0) * track.length)
 	c.laps_goal = laps_total if race else 99
 	c.boost = [.6, .8, 1.0][int(Store.cfg("pace", 2))]
-	c.plan = cars.size() % 3 if tank > 2.5 else cars.size() % 2
 	board.add_child(c.node)
 	cars.append(c)
 	return c
@@ -378,11 +377,15 @@ func _start() -> void:
 	var ci := int(Store.cfg("color", 0))
 	var n_ai := int(Store.cfg("ai", 3)) if race else 0
 	var base := .60 + .004 * UI.force()
+	var order := range(n_ai)      # jeder Bot bekommt ein anderes Boxenfenster, jedes Rennen neu verteilt
+	order.shuffle()
 	for i in n_ai:
 		var c := _make_car(cls, UI.COLORS[(ci + 1 + i) % UI.COLORS.size()], NAMES[i])
 		c.skill = base - i * .006 + randf_range(-.008, .008)
 		c.ai_setup(i, int(Store.cfg("fight", 1)))
 		c.place(i)
+		if c.wear_on:
+			c.race_plan(i, (order[i] + randf()) / n_ai)
 	player = _make_car(cls, UI.COLORS[ci], "Du")
 	player.is_player = true
 	player.compound = Store.cfg("tyre", "Mittel")
@@ -584,7 +587,7 @@ static func auto_force(now: float, mine: float, theirs: Array) -> float:
 
 func _auto_level() -> void:
 	ui.info = ""
-	if not race or int(Store.cfg("level", UI.AUTO)) != UI.AUTO or not player.finished or cars.size() < 2:
+	if not race or UI.level() != UI.AUTO or not player.finished or cars.size() < 2:
 		return
 	var th := []
 	for c in cars:
@@ -592,12 +595,12 @@ func _auto_level() -> void:
 			th.append(float(c.get_meta("ft")) if c.finished else c.total_time * laps_total * track.length / maxf(1.0, c.progress()))
 	var a := UI.force()
 	var b := auto_force(a, player.get_meta("ft"), th)
-	Store.put("force_auto", b)
+	UI.set_level("force_auto", b)
 	Store.save_all()
 	if absf(b - a) >= .5:
-		ui.info = "Automatik: Die Gegner fahren nächstes Mal etwas %s (%d %% → %d %%)." % ["schneller" if b > a else "langsamer", roundi(a), roundi(b)]
+		ui.info = "Automatik auf dieser Strecke: Die Gegner fahren nächstes Mal etwas %s (%d %% → %d %%)." % ["schneller" if b > a else "langsamer", roundi(a), roundi(b)]
 	else:
-		ui.info = "Automatik: Die Gegner passen gut zu dir (%d %%)." % roundi(b)
+		ui.info = "Automatik auf dieser Strecke: Die Gegner passen gut zu dir (%d %%)." % roundi(b)
 
 func _box_info() -> void:
 	if not player.wear_on or end_t > 0.0:
@@ -974,7 +977,7 @@ func _on_action(id: String) -> void:
 		"set":
 			var v := float(parts[2])
 			if arg == "force":
-				Store.put("force", v)
+				UI.set_level("force", v)
 			elif arg.begins_with("tune"):
 				var t := UI.tune_of(Store.cfg("cls", "GT3")).duplicate()
 				t[int(arg.right(1))] = int(v)
@@ -1061,9 +1064,7 @@ func _cycle(k: String, d: int) -> void:
 		"ai":
 			Store.put(k, posmod(int(Store.cfg(k, 3)) - 1 + d, 5) + 1)
 		"level":
-			Store.put(k, posmod(int(Store.cfg(k, UI.AUTO)) + d, UI.AI.size()))
-			if int(Store.cfg(k, 0)) == UI.AUTO and not Store.data.cfg.has("force_auto"):
-				Store.put("force_auto", 50)
+			UI.set_level(k, posmod(UI.level() + d, UI.AI.size()))
 		"steer":
 			Store.put(k, posmod(int(Store.cfg(k, 0)) + d, 3))
 		"assist":
@@ -1665,6 +1666,7 @@ func _build_cmd(c: String) -> void:
 				_build_refresh()
 			else:
 				Store.data.own.erase(bid)
+				Store.cfg("by_track", {}).erase(bid)
 				_forget(bid)
 				Store.put("track", Track.IDS[0])
 				_build_leave()

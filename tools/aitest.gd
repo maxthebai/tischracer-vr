@@ -3,7 +3,7 @@ extends SceneTree
 ## Misst KI-Verhalten: Boxenfehler, Stillstand, Rückwärtsfahren, Überholmanöver, Nebeneinanderfahren.
 func _init():
 	var args := OS.get_cmdline_user_args()
-	seed(7)
+	seed(int(args[-1]) if args.size() and args[-1].is_valid_int() else 7)
 	var own := {}
 	for k in Pieces.TEMPLATES: own["own_" + k] = {"name": k, "seq": Pieces.TEMPLATES[k]}
 	var extra := ["SPLLLGGGGLLLG", "SGPRGLLGLLNLLG", "SGPLLLGUGDLLLG", "SPGLLRLLGLLG", "SWLLLGGGGGGGLLLG", "SwLLLGGGGGGGLLLG", "SQLLLGGGGGLLLG", "SqGLLLGGGGGGLLLG"]
@@ -21,11 +21,11 @@ func _init():
 	for rev in ([true] if "rw" in args else [false]):
 		for id in Track.IDS + own.keys():
 			var t := Track.new(); t.setup(id, rev, false)
-			var cars: Array = []
+			var cars: Array = []; var order := range(6); order.shuffle(); var when := [[],[],[],[],[],[]]
 			for s in 6:
 				var c := Car.new(); c.init(t, "GT3"); c.place(s); c.skill = .79 - s * .006 + randf_range(-.008, .008)
 				if c.has_method("ai_setup"): c.call("ai_setup", s)
-				c.wear_on = true; c.use_per_m = 1.0 / (3.0 * t.length); c.laps_goal = 8; c.plan = s % 3; cars.append(c)
+				c.wear_on = true; c.use_per_m = 1.0 / (3.0 * t.length); c.laps_goal = 8; c.race_plan(s, (order[s] + randf()) / 6.0); cars.append(c)
 			var miss := 0; var still := 0.0; var back := 0.0; var swaps := 0; var side := 0.0; var tm := 0.0; var gap := 0.0; var hits := 0
 			var last := []; var mode := [0,0,0,0,0,0]; var st := [0,0,0,0,0,0]
 			while tm < 260 and cars.any(func(c): return c.lap < 8):
@@ -48,7 +48,7 @@ func _init():
 					var c: Car = cars[i]
 					c.track_progress(1/90.0)
 					if c.impact > .25: hits += 1
-					if mode[i] == 0 and c.pit_mode > 0: st[i] = c.stops
+					if mode[i] == 0 and c.pit_mode > 0: st[i] = c.stops; when[i].append("%d%s" % [c.lap, c.next_tyre[0]])
 					if mode[i] > 0 and c.pit_mode == 0 and c.stops == st[i] and not c.through: miss += 1
 					mode[i] = c.pit_mode
 					if tm > 3 and not c.in_box and not c.get("rail") and c.speed() < .05 and not (park and i == 5): still += 1/90.0
@@ -61,7 +61,7 @@ func _init():
 					for k in 5:
 						if o[k].progress() - o[k + 1].progress() < .10: side += .5
 					last = o
-			print("%-24s %s %3.0fs Boxfehler %d steht %.1fs rückw. %.1fs Überholt %d nebenein. %.0fs Rempler %d Stopps %s" % [id if not id.begins_with("own_z") else own[id].seq, "RW" if rev else "FW", tm, miss, still, back, swaps, side, hits, cars.map(func(c): return c.stops)])
+			print("%-24s %s %3.0fs Boxfehler %d steht %.1fs rückw. %.1fs Überholt %d nebenein. %.0fs Rempler %d Stopps in Runde %s" % [id if not id.begins_with("own_z") else own[id].seq, "RW" if rev else "FW", tm, miss, still, back, swaps, side, hits, when])
 			for k in 6: sum[k] += [miss, still, back, swaps, side, hits][k]
 			t.free()
 	print("SUMME Boxfehler %d, steht %.0fs, rückwärts %.0fs, Überholt %d, nebeneinander %.0fs, Rempler %d" % sum)

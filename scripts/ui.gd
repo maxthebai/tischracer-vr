@@ -48,8 +48,25 @@ func _init() -> void:
 
 ## Stärke der Gegner in Prozent
 static func force() -> float:
-	var l := int(Store.cfg("level", AUTO))
-	return float(FORCE[l]) if l < AUTO else float(Store.cfg("force_auto" if l == AUTO else "force", 50))
+	var l := level()
+	return float(FORCE[l]) if l < AUTO else float(_lv("force_auto" if l == AUTO else "force", 50))
+
+## Einstellung der gewählten Strecke. Noch nie geändert: die alte gemeinsame Einstellung als Startpunkt.
+static func _lv(k: String, def: Variant) -> Variant:
+	return Store.cfg("by_track", {}).get(Track.valid(Store.cfg("track", "")), {}).get(k, Store.cfg(k, def))
+
+static func level() -> int:
+	return clampi(int(_lv("level", AUTO)), 0, AI.size() - 1)
+
+static func set_level(k: String, v: Variant) -> void:
+	var all: Dictionary = Store.cfg("by_track", {})
+	var id := Track.valid(Store.cfg("track", ""))
+	var mine: Dictionary = all.get(id, {})
+	for q in [["level", AUTO], ["force_auto", 50], ["force", 50]]:     # ab jetzt unabhängig von den anderen
+		mine[q[0]] = _lv(q[0], q[1])
+	mine[k] = v
+	all[id] = mine
+	Store.put("by_track", all)
 
 static func cls_name(c: String) -> String:
 	return CLS.get(c, c)
@@ -234,8 +251,8 @@ func _main() -> void:
 	var race: bool = Store.cfg("race", true)
 	var rows := [["Modus", "Rennen" if race else "Training", "race"], ["Fahrzeug", cls_name(Store.cfg("cls", "GT3")), "cls"], ["Farbe", COLORS[int(Store.cfg("color", 0))][0], "color"], ["Richtung", "Rückwärts (RW)" if Store.cfg("rev", false) else "Vorwärts (FW)", "rev"]]
 	if race:
-		rows += [["Runden", str(LAPS[int(Store.cfg("laps", 1))]), "laps"], ["Gegner", str(int(Store.cfg("ai", 3))), "ai"], ["KI-Stärke", AI[int(Store.cfg("level", AUTO))] + (" · %d %%" % roundi(force()) if int(Store.cfg("level", AUTO)) == AUTO else ""), "level"]]
-		if int(Store.cfg("level", AUTO)) == OWN:
+		rows += [["Runden", str(LAPS[int(Store.cfg("laps", 1))]), "laps"], ["Gegner", str(int(Store.cfg("ai", 3))), "ai"], ["KI-Stärke hier", AI[level()] + (" · %d %%" % roundi(force()) if level() == AUTO else ""), "level"]]
+		if level() == OWN:
 			rows += [["", "", "force"]]
 	else:
 		rows += [["Geist", "An" if Store.cfg("ghost", true) else "Aus", "ghost"]]
